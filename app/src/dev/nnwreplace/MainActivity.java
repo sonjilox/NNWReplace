@@ -304,25 +304,21 @@ public final class MainActivity extends Activity {
             button(feedback, "Cancel import", false, true, this::cancelImport);
         }
 
-        rule(frame, STROKE);
-        var dock = column();
-        dock.setPadding(dp(20), 0, dp(20), dp(10));
-        frame.addView(dock, new LinearLayout.LayoutParams(-1, -2));
-        if (readyNow && running) {
-            var actions = row(dock);
-            button(actions, "Open guest console", true, !busy && state.contains("password"),
-                    this::openConsole);
-            button(actions, "Stop VM", false, !busy, () -> run("stop", 20000));
-        } else if (readyNow && format.isEmpty()) {
-            button(dock, "Import image", true, !busy, () -> chooseImage(slot));
-        } else if (readyNow) {
-            button(dock, "Boot Android " + slot, true, !busy, () -> startVm(slot));
-        } else if (!termuxInstalled()) {
-            button(dock, "Get Termux", true, true,
-                    () -> openLink("https://f-droid.org/packages/com.termux/"));
-        } else {
-            button(dock, busy ? "Preparing the engine…" : "Connect and install",
-                    true, !busy, this::install);
+        if (readyNow) {
+            rule(frame, STROKE);
+            var dock = column();
+            dock.setPadding(dp(20), 0, dp(20), dp(10));
+            frame.addView(dock, new LinearLayout.LayoutParams(-1, -2));
+            if (running) {
+                var actions = row(dock);
+                button(actions, "Open guest console", true, !busy && state.contains("password"),
+                        this::openConsole);
+                button(actions, "Stop VM", false, !busy, () -> run("stop", 20000));
+            } else if (format.isEmpty()) {
+                button(dock, "Import image", true, !busy, () -> chooseImage(slot));
+            } else {
+                button(dock, "Boot Android " + slot, true, !busy, () -> startVm(slot));
+            }
         }
         ScrollView current = dashboard;
         current.post(() -> {
@@ -387,13 +383,20 @@ public final class MainActivity extends Activity {
             label(content, "Copy the command, paste it in Termux and press Enter. "
                     + "Then return to NNWReplace.", 15, MUTED, false);
             button(content, "Copy command and open Termux", false, !busy, this::copyAndOpen);
+            button(content, busy ? "Preparing the engine…" : "Connect and install",
+                    true, !busy, this::install);
             if (!granted()) {
                 button(content, "Open app permissions", false, !busy, this::openPermissions);
             }
         } else {
             label(content, "Install it from F-Droid, open it once, then return here.", 15, MUTED, false);
+            button(content, "Get Termux", true, true,
+                    () -> openLink("https://f-droid.org/packages/com.termux/"));
         }
-        button(content, "Setup guide", false, !busy, () -> openLink(HELP));
+        var guide = button(content, "Setup guide", false, !busy, () -> openLink(HELP));
+        guide.setBackground(new RippleDrawable(ColorStateList.valueOf(0x304a4f43),
+                shape(BG, 8), null));
+        guide.setTextColor(MUTED);
     }
 
     private void showLab(LinearLayout content, int slot, String format, boolean running, boolean busy) {
@@ -737,7 +740,7 @@ public final class MainActivity extends Activity {
             edit.apply();
             if (console == null) showDashboard();
             else showStatus("Stopping the virtual machine…", READY);
-            if (startService(request) == null) throw new IOException("Termux service unavailable");
+            if (startForegroundService(request) == null) throw new IOException("Termux service unavailable");
             scheduleTimeout(sequence, deadline);
             return true;
         } catch (IOException | RuntimeException error) {
