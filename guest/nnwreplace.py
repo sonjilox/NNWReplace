@@ -107,9 +107,12 @@ def validate_disk(file):
         raise ValueError("QCOW2 uses an unsupported header or external data file.")
 
 
-def save_image(version, blocks, expected_hash=None, expected_size=None):
+def save_image(version, blocks, expected_hash=None, expected_size=None, boot_profile=None):
     if installed(version):
         raise ValueError("This slot already has an image. Remove it first.")
+    for abandoned in ROOT.glob(".import-*"):
+        if abandoned.is_file():
+            abandoned.unlink()
     capacity = shutil.disk_usage(ROOT).free - 512 * 1024**2
     if capacity <= 0 or (expected_size is not None and expected_size > capacity):
         raise ValueError("Free up space for the image and 512 MiB of working storage.")
@@ -120,6 +123,8 @@ def save_image(version, blocks, expected_hash=None, expected_size=None):
         try:
             for block in blocks:
                 total += len(block)
+                if expected_size is not None and total > expected_size:
+                    raise ValueError("The image is larger than expected.")
                 if total > capacity:
                     raise ValueError("There is not enough free space for this image.")
                 output.write(block)
@@ -132,11 +137,21 @@ def save_image(version, blocks, expected_hash=None, expected_size=None):
             kind = image_format(temporary)
             if kind == "qcow2":
                 validate_disk(temporary)
+            if boot_profile:
+                offset, space, profile = boot_profile
+                if kind != "iso" or offset < 0 or offset + space > total or not 0 < len(profile) <= space:
+                    raise ValueError("The Android 13 boot profile does not fit the downloaded ISO.")
+                output.seek(offset)
+                output.write(profile.ljust(space, b"\n"))
+                output.flush()
             temporary.chmod(0o400)
             temporary.rename(ROOT / f"android-{version}.{kind}")
         finally:
             temporary.unlink(missing_ok=True)
-    print(f"Imported Android {version} ({kind.upper()}).")
+    if boot_profile:
+        print("Android 13 sample verified and installed. It is ready to boot.")
+    else:
+        print(f"Imported Android {version} ({kind.upper()}).")
 
 
 def import_image(args):
@@ -167,11 +182,20 @@ def receive_image(args):
                 raise EOFError("The image transfer was interrupted.")
             yield block
 
-    with socket.create_connection(("127.0.0.1", args.port), timeout=30) as connection:
+    size = args.size if args.size >= 0 else None
+    digest = None
+    boot_profile = None
+    if args.action == "import-sample":
+        manifest = json.loads(args.manifest)
+        if args.version != 13 or size != manifest["size"] or not re.fullmatch(
+                r"[a-f0-9]{64}", manifest["sha256"]):
+            raise ValueError("The Android 13 sample configuration is invalid.")
+        digest = manifest["sha256"]
+        boot_profile = (manifest["configOffset"], manifest["configSize"], args.profile.encode())
+    with socket.create_connection(("127.0.0.1", args.port), timeout=60) as connection:
         connection.sendall(args.token.encode("ascii"))
         with connection.makefile("rb") as stream:
-            size = args.size if args.size >= 0 else None
-            save_image(args.version, blocks(stream), expected_size=size)
+            save_image(args.version, blocks(stream), digest, size, boot_profile)
 
 
 def vm_running():
@@ -186,6 +210,24 @@ def report_state():
     print(json.dumps({"slots": {str(version): image.suffix[1:]
                                for version in SLOTS if (image := installed(version))},
                       "running": vm_running()}))
+
+
+def report_diagnostics():
+    try:
+        with Qmp() as qmp:
+            vm = qmp.command("query-status").get("status", "unknown")
+            display = qmp.command("query-vnc")
+            vnc = ("listening" if display.get("enabled") else "disabled")
+    except (OSError, EOFError, RuntimeError):
+        vm, vnc = "unavailable", "unavailable"
+
+    try:
+        with (ROOT / "qemu.log").open("rb") as log:
+            log.seek(max(0, log.seek(0, os.SEEK_END) - 3072))
+            tail = log.read().decode(errors="replace").strip()
+    except OSError:
+        tail = ""
+    print(json.dumps({"vm": vm, "display": vnc, "log": tail}))
 
 
 def start(args):
@@ -246,11 +288,15 @@ def main():
     install.add_argument("version", type=int, choices=SLOTS)
     install.add_argument("source", type=Path)
     install.add_argument("--sha256")
-    receiver = commands.add_parser("import-stream")
-    receiver.add_argument("version", type=int, choices=SLOTS)
-    receiver.add_argument("port", type=int)
-    receiver.add_argument("token")
-    receiver.add_argument("size", type=int)
+    for action in ("import-stream", "import-sample"):
+        receiver = commands.add_parser(action)
+        receiver.add_argument("version", type=int, choices=SLOTS)
+        receiver.add_argument("port", type=int)
+        receiver.add_argument("token")
+        receiver.add_argument("size", type=int)
+        if action == "import-sample":
+            receiver.add_argument("manifest")
+            receiver.add_argument("profile")
     remove = commands.add_parser("remove")
     remove.add_argument("version", type=int, choices=SLOTS)
     boot = commands.add_parser("start")
@@ -261,6 +307,7 @@ def main():
     commands.add_parser("stop")
     commands.add_parser("slots")
     commands.add_parser("inspect")
+    commands.add_parser("diagnostics")
     args = parser.parse_args()
     try:
         with lock():
@@ -272,10 +319,12 @@ def main():
                 stop()
             elif args.action == "import":
                 import_image(args)
-            elif args.action == "import-stream":
+            elif args.action in ("import-stream", "import-sample"):
                 receive_image(args)
             elif args.action == "inspect":
                 report_state()
+            elif args.action == "diagnostics":
+                report_diagnostics()
             elif args.action == "remove":
                 try:
                     with Qmp():

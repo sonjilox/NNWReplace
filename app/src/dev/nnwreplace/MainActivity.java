@@ -17,6 +17,7 @@ import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.PowerManager;
+import android.os.StatFs;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.view.Gravity;
@@ -36,13 +37,14 @@ import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.Locale;
 
+import org.json.JSONException;
+import org.json.JSONObject;
+
 public final class MainActivity extends Activity {
     private static final String TERMUX = "com.termux";
     private static final String RUN_PERMISSION = TERMUX + ".permission.RUN_COMMAND";
     private static final String PREFIX = "/data/data/com.termux/files/usr/bin/";
     private static final String HELP = "https://github.com/sonjilox/NNWReplace#quick-start";
-    private static final String SAMPLE = "https://sourceforge.net/projects/blissos-x86/files/"
-            + "Official/BlissOS16/FOSS/Generic/Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso/download";
     private static final String CONNECT_COMMAND = "mkdir -p ~/.termux && "
             + "touch ~/.termux/termux.properties && "
             + "sed -i '/^[[:space:]]*allow-external-apps[[:space:]]*=/d' "
@@ -76,6 +78,13 @@ public final class MainActivity extends Activity {
     private VmConsole console;
     private ImageTransfer transfer;
     private long transferred, imageSize;
+    private String transferError = "";
+    private String displayError = "";
+    private boolean displayConnected;
+    private boolean displayTimedOut;
+    private boolean diagnosticsRequested;
+    private TextView displayStage;
+    private Button markReady, retryDisplay;
     private boolean resumed;
     private boolean refreshNeeded;
     private int pickSlot;
@@ -87,7 +96,17 @@ public final class MainActivity extends Activity {
                 if (!"pending".equals(key) || preferences.getBoolean("pending", false)) return;
                 String action = preferences.getString("action", "");
                 boolean ok = preferences.getBoolean("resultOk", false);
-                if ("import-stream".equals(action)) releaseTransfer();
+                if ("diagnostics".equals(action)) {
+                    onDiagnostics();
+                    return;
+                }
+                if (isTransfer(action)) {
+                    releaseTransfer();
+                    String result = preferences.getString("result", "");
+                    if (!ok && !transferError.isEmpty() && result.contains("transfer was interrupted")) {
+                        preferences.edit().putString("result", transferError).apply();
+                    }
+                }
                 if (ok && "start".equals(action) && resumed) {
                     openConsole();
                 } else if (console == null || ("stop".equals(action) && ok)) {
@@ -95,8 +114,7 @@ public final class MainActivity extends Activity {
                 } else {
                     showStatus(preferences.getString("result", ""), ok ? READY : ERROR);
                 }
-                if (ok && ("setup".equals(action) || "import-stream".equals(action)
-                        || "remove".equals(action))) {
+                if (ok && ("setup".equals(action) || isTransfer(action) || "remove".equals(action))) {
                     refreshNeeded = true;
                     if (resumed) refresh();
                 }
@@ -109,8 +127,12 @@ public final class MainActivity extends Activity {
         pickSlot = saved == null ? 13 : saved.getInt("pickSlot", 13);
         state.registerOnSharedPreferenceChangeListener(resultListener);
         showDashboard();
-        if (state.getBoolean("pending", false)) {
-            scheduleTimeout(state.getInt("sequence", 0), state.getLong("deadline", 0));
+        if (pending()) {
+            if (isTransfer(state.getString("action", ""))) {
+                finishTransfer("The app closed during the transfer. Try importing again.", false);
+            } else {
+                scheduleTimeout(state.getInt("sequence", 0), state.getLong("deadline", 0));
+            }
         }
     }
 
@@ -299,8 +321,13 @@ public final class MainActivity extends Activity {
         progress.setIndeterminateTintList(ColorStateList.valueOf(AMBER));
         feedback.addView(progress, new LinearLayout.LayoutParams(-1, dp(10)));
         updateFeedback();
-        if (busy && "import-stream".equals(state.getString("action", ""))) {
-            button(feedback, "Cancel import", false, true, this::cancelImport);
+        String action = state.getString("action", "");
+        if (busy && isTransfer(action)) {
+            button(feedback, "import-sample".equals(action) ? "Cancel download" : "Cancel import",
+                    false, true, this::cancelImport);
+        }
+        if (!busy && !state.getString("startError", "").isEmpty()) {
+            button(feedback, "Boot diagnostics", false, true, this::showDiagnostics);
         }
 
         if (readyNow) {
@@ -432,8 +459,8 @@ public final class MainActivity extends Activity {
         } else if (!hasImage && !running) {
             caption(content, "IMAGE FORMAT", AMBER);
             label(content, "Bootable x86-64 ISO or QCOW2.", 16, TEXT, true);
-            if (slot == 13) button(content, "Get Android 13 sample", false, !busy,
-                    () -> openLink(SAMPLE));
+            if (slot == 13) button(content, "Try Android 13", false, !busy,
+                    this::confirmSample);
         }
         if (!running) {
             space(content, 8);
@@ -500,10 +527,11 @@ public final class MainActivity extends Activity {
 
     private void showHelp() {
         new AlertDialog.Builder(this).setTitle("Emulator setup")
-                .setItems(new String[]{"Check Termux packages", "Open setup guide"},
+                .setItems(new String[]{"Check Termux packages", "Open setup guide", "Boot diagnostics"},
                         (dialog, choice) -> {
                             if (choice == 0) install();
-                            else openLink(HELP);
+                            else if (choice == 1) openLink(HELP);
+                            else showDiagnostics();
                         }).setNegativeButton("Close", null).show();
     }
 
@@ -530,19 +558,28 @@ public final class MainActivity extends Activity {
         boolean busy = pending() && !"inspect".equals(action);
         progress.setVisibility(busy ? View.VISIBLE : View.GONE);
         if (busy) {
-            boolean measuring = "import-stream".equals(action) && imageSize > 0;
+            boolean measuring = isTransfer(action) && imageSize > 0;
             progress.setIndeterminate(!measuring);
             if (measuring) progress.setProgress((int) Math.min(100, transferred * 100 / imageSize));
             switch (action) {
                 case "setup":
                     showStatus("Checking Termux and installing missing packages…", READY);
                     break;
+                case "import-sample":
+                    showStatus(transferred >= imageSize
+                            ? "Verifying SHA-256 and preparing the boot image…"
+                            : String.format(Locale.ROOT, "Downloading Android 13 · %.2f of %.2f GB",
+                                    transferred / 1e9, imageSize / 1e9), READY);
+                    break;
                 case "import-stream":
                     showStatus(String.format(Locale.ROOT, "Importing image · %d MiB copied",
                             transferred / MIB), READY);
                     break;
                 case "start":
-                    showStatus("Starting the virtual machine…", READY);
+                    showStatus("Starting QEMU…", READY);
+                    break;
+                case "diagnostics":
+                    showStatus("Reading the QEMU log…", READY);
                     break;
                 default:
                     showStatus("Updating the virtual machine…", READY);
@@ -551,7 +588,7 @@ public final class MainActivity extends Activity {
         }
 
         String message = state.getString("result", "");
-        if (message.equals("QEMU is ready.") && ready()) {
+        if (message.equals("QEMU is ready.")) {
             message = "";
         }
         if (message.contains("allow-external-apps")) {
@@ -652,40 +689,95 @@ public final class MainActivity extends Activity {
             showStatus("Wait for the current task to finish before importing an image.", ERROR);
             return;
         }
-        imageSize = -1;
-        transferred = 0;
+        long size = -1;
         try (var metadata = getContentResolver().query(image,
                 new String[]{OpenableColumns.SIZE}, null, null, null)) {
             if (metadata != null && metadata.moveToFirst() && !metadata.isNull(0)) {
-                imageSize = metadata.getLong(0);
+                size = metadata.getLong(0);
             }
         } catch (RuntimeException ignored) {
             // Some document providers do not expose the byte count.
         }
 
+        startTransfer("import-stream", pickSlot, size,
+                () -> getContentResolver().openInputStream(image));
+    }
+
+    private void confirmSample() {
+        try {
+            String metadata = assetText("bliss-live.json");
+            var sample = new JSONObject(metadata);
+            long size = sample.getLong("size");
+            long required = size + 512 * MIB;
+            String profile = assetText("bliss-live.cfg");
+            if (new StatFs(getFilesDir().getPath()).getAvailableBytes() < required) {
+                showStatus(String.format(Locale.ROOT,
+                        "Free up at least %.2f GB to download Android 13.", required / 1e9), ERROR);
+                return;
+            }
+            new AlertDialog.Builder(this).setTitle("Try Android 13")
+                    .setMessage(String.format(Locale.ROOT,
+                            "Download Bliss OS FOSS (%.2f GB). Keep this app open. "
+                            + "The sample needs %.2f GB free, including working space. "
+                            + "NNWReplace verifies the download and adds it to slot 13.",
+                            size / 1e9, required / 1e9))
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Download", (dialog, which) -> startTransfer(
+                            "import-sample", 13, size,
+                            () -> SampleImage.open(sample.optString("url"), size), metadata, profile))
+                    .show();
+        } catch (IOException | JSONException | IllegalArgumentException error) {
+            showStatus("Could not read the Android 13 sample details.", ERROR);
+        }
+    }
+
+    private static boolean isTransfer(String action) {
+        return "import-stream".equals(action) || "import-sample".equals(action);
+    }
+
+    private void startTransfer(String action, int slot, long size, ImageTransfer.Source source,
+                               String... extra) {
+        if (pending() && !"inspect".equals(state.getString("action", ""))) return;
+        imageSize = size;
+        transferred = 0;
+        transferError = "";
         try {
             ImageTransfer current = new ImageTransfer();
             transfer = current;
-            current.start(getContentResolver(), image, bytes -> runOnUiThread(() -> {
+            current.start(source, bytes -> runOnUiThread(() -> {
                 if (transfer != current || console != null) return;
                 transferred = bytes;
                 updateFeedback();
+            }), error -> runOnUiThread(() -> {
+                if (transfer != current || !"import-sample".equals(action)) return;
+                String detail = error.getMessage();
+                transferError = "The download stopped"
+                        + (detail == null || detail.isBlank() ? "." : ": " + detail);
             }));
-            if (!run("import-stream", 30 * 60 * 1000, Integer.toString(pickSlot),
-                    Integer.toString(current.port()), current.token(), Long.toString(imageSize))) {
-                releaseTransfer();
-            }
+            String[] args = new String[4 + extra.length];
+            args[0] = Integer.toString(slot);
+            args[1] = Integer.toString(current.port());
+            args[2] = current.token();
+            args[3] = Long.toString(imageSize);
+            System.arraycopy(extra, 0, args, 4, extra.length);
+            int minutes = "import-sample".equals(action) ? 120 : 30;
+            if (!run(action, minutes * 60 * 1000, args)) releaseTransfer();
         } catch (IOException error) {
             showStatus("Could not open the local image transfer. Try again.", ERROR);
         }
     }
 
     private void cancelImport() {
+        boolean sample = "import-sample".equals(state.getString("action", ""));
+        finishTransfer(sample ? "Download canceled." : "Import canceled.", true);
+        refresh();
+    }
+
+    private void finishTransfer(String message, boolean ok) {
         releaseTransfer();
         state.edit().putInt("sequence", state.getInt("sequence", 0) + 1)
-                .putString("result", "Import canceled.").putBoolean("resultOk", true)
+                .putString("result", message).putBoolean("resultOk", ok)
                 .putBoolean("pending", false).apply();
-        refresh();
     }
 
     private void releaseTransfer() {
@@ -703,12 +795,18 @@ public final class MainActivity extends Activity {
                         run("remove", 20000, Integer.toString(slot))).show();
     }
 
+    private String assetText(String path) throws IOException {
+        try (var input = getAssets().open(path)) {
+            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
     private boolean run(String action, int timeout, String... args) {
         if (pending()) {
-            if (!"inspect".equals(state.getString("action", "")) || "inspect".equals(action)) {
-                return false;
-            }
-            // User actions may replace a status refresh, which never mutates the VM.
+            String current = state.getString("action", "");
+            if (!("inspect".equals(current) && !"inspect".equals(action))
+                    && !("diagnostics".equals(current) && "stop".equals(action))) return false;
+            if ("diagnostics".equals(current)) diagnosticsRequested = false;
         }
         if (!termuxInstalled() || !granted()) {
             showDashboard();
@@ -718,10 +816,7 @@ public final class MainActivity extends Activity {
         try {
             boolean setup = "setup".equals(action);
             String asset = setup ? "setup.sh" : "nnwreplace.py";
-            String stdin;
-            try (var input = getAssets().open(asset)) {
-                stdin = new String(input.readAllBytes(), StandardCharsets.UTF_8);
-            }
+            String stdin = assetText(asset);
             var reply = new Intent(this, TermuxResult.class).putExtra("sequence", sequence);
             var callback = PendingIntent.getBroadcast(this, sequence, reply,
                     PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_ONE_SHOT);
@@ -744,14 +839,20 @@ public final class MainActivity extends Activity {
             if ("start".equals(action)) edit.putString("nextPassword", args[3]);
             edit.apply();
             if (console == null) showDashboard();
-            else showStatus("Stopping the virtual machine…", READY);
+            else if ("stop".equals(action)) showStatus("Stopping the virtual machine…", READY);
             if (startForegroundService(request) == null) throw new IOException("Termux service unavailable");
             scheduleTimeout(sequence, deadline);
             return true;
         } catch (IOException | RuntimeException error) {
-            state.edit().putInt("sequence", sequence).putString("action", action)
-                    .putString("result", "Could not connect to Termux. Open it once and check app permissions.")
-                    .putBoolean("resultOk", false).putBoolean("pending", false).apply();
+            String message = "Could not connect to Termux. Open it once and check app permissions.";
+            var failure = state.edit().putInt("sequence", sequence).putString("action", action);
+            if ("diagnostics".equals(action)) {
+                failure.putString("diagnostics", message).putBoolean("diagnosticsOk", false);
+            } else {
+                failure.putString("result", message).putBoolean("resultOk", false);
+                if ("start".equals(action)) failure.putString("startError", message);
+            }
+            failure.putBoolean("pending", false).apply();
             showStatus(state.getString("result", ""), ERROR);
             return false;
         }
@@ -760,9 +861,17 @@ public final class MainActivity extends Activity {
     private void scheduleTimeout(int sequence, long deadline) {
         new android.os.Handler(getMainLooper()).postDelayed(() -> {
             if (isDestroyed() || sequence != state.getInt("sequence", 0) || !pending()) return;
-            state.edit().putInt("sequence", sequence + 1)
-                    .putString("result", "Termux did not respond. Open it and check the emulator setup.")
-                    .putBoolean("resultOk", false).putBoolean("pending", false).apply();
+            String action = state.getString("action", "");
+            String message = isTransfer(action) ? "The image transfer timed out. Try again."
+                    : "Termux did not respond. Open it and check the emulator setup.";
+            var failure = state.edit().putInt("sequence", sequence + 1);
+            if ("diagnostics".equals(action)) {
+                failure.putString("diagnostics", message).putBoolean("diagnosticsOk", false);
+            } else {
+                failure.putString("result", message).putBoolean("resultOk", false);
+                if ("start".equals(action)) failure.putString("startError", message);
+            }
+            failure.putBoolean("pending", false).apply();
         }, Math.max(0, deadline - System.currentTimeMillis()));
     }
 
@@ -781,9 +890,14 @@ public final class MainActivity extends Activity {
             return insets;
         });
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        showHeader(root, "GUEST RUNNING", true);
-        space(root, 10);
-        console = new VmConsole(this, password, message -> showStatus(message, MUTED));
+        showHeader(root, "QEMU STARTED", true);
+        space(root, 6);
+        displayStage = caption(root, "CONNECTING DISPLAY", AMBER);
+        space(root, 8);
+        displayConnected = false;
+        displayTimedOut = false;
+        displayError = "";
+        console = new VmConsole(this, password, this::onDisplayFrame, this::onDisplayError);
         var screen = new android.widget.FrameLayout(this);
         screen.setPadding(dp(2), dp(2), dp(2), dp(2));
         screen.setBackground(shape(STROKE, 8));
@@ -794,9 +908,117 @@ public final class MainActivity extends Activity {
         button(controls, "Back", false, true, () -> console.key(0xff1b));
         button(controls, "Type", false, true, this::typeInGuest);
         button(controls, "Stop VM", true, true, () -> run("stop", 20000));
+        var bootActions = row(root);
+        markReady = button(bootActions, "Mark Android ready", false, true, this::confirmGuestReady);
+        markReady.setVisibility(View.GONE);
+        retryDisplay = button(bootActions, "Retry display", false, true, () -> {
+            if (console != null) console.close();
+            console = null;
+            openConsole();
+        });
+        retryDisplay.setVisibility(View.GONE);
+        button(bootActions, "Boot diagnostics", false, true, this::showDiagnostics);
         space(root, 6);
-        status = label(root, "Connecting to the guest display…", 13, MUTED, false);
+        status = label(root, "Waiting for the first display frame…", 13, MUTED, false);
         console.connect();
+    }
+
+    private void onDisplayFrame() {
+        displayConnected = true;
+        if (state.getBoolean("androidReady", false)) {
+            displayStage.setText("ANDROID READY · CONFIRMED");
+            displayStage.setTextColor(READY);
+            showStatus("", MUTED);
+        } else {
+            displayStage.setText("DISPLAY CONNECTED");
+            displayStage.setTextColor(READY);
+            showStatus("When you see Android's home screen, mark it ready.", MUTED);
+            markReady.setVisibility(View.VISIBLE);
+            VmConsole current = console;
+            root.postDelayed(() -> {
+                if (console == current && displayConnected
+                        && !state.getBoolean("androidReady", false)
+                        && !(pending() && "stop".equals(state.getString("action", "")))) {
+                    displayTimedOut = true;
+                    showStatus("Android has not been confirmed yet. Watch the display or open Boot diagnostics.",
+                            AMBER);
+                }
+            }, 3 * 60 * 1000);
+        }
+    }
+
+    private void confirmGuestReady() {
+        if (!displayConnected) return;
+        new AlertDialog.Builder(this).setTitle("Is Android ready?")
+                .setMessage("Confirm when you can use the Android home screen.")
+                .setNegativeButton("Keep waiting", null)
+                .setPositiveButton("Confirm", (dialog, which) -> {
+                    if (!displayConnected) return;
+                    state.edit().putBoolean("androidReady", true).apply();
+                    markReady.setVisibility(View.GONE);
+                    displayStage.setText("ANDROID READY · CONFIRMED");
+                    showStatus("", MUTED);
+                }).show();
+    }
+
+    private void onDisplayError(String reason) {
+        displayConnected = false;
+        displayError = reason;
+        if (pending() && "stop".equals(state.getString("action", ""))) return;
+        markReady.setVisibility(View.GONE);
+        retryDisplay.setVisibility(View.VISIBLE);
+        displayStage.setText("DISPLAY UNAVAILABLE");
+        displayStage.setTextColor(ERROR);
+        showStatus(reason, ERROR);
+        if (resumed && !pending()) run("diagnostics", 20000);
+    }
+
+    private void showDiagnostics() {
+        if (pending() && "diagnostics".equals(state.getString("action", ""))) {
+            diagnosticsRequested = true;
+            return;
+        }
+        diagnosticsRequested = true;
+        if (!run("diagnostics", 20000)) diagnosticsRequested = false;
+    }
+
+    private void onDiagnostics() {
+        String raw = state.getString("diagnostics", "");
+        boolean ok = state.getBoolean("diagnosticsOk", false);
+        String log = "", vm = "unknown", vnc = "unknown";
+        if (ok) {
+            try {
+                var report = new JSONObject(raw);
+                vm = report.getString("vm");
+                vnc = report.getString("display");
+                log = report.getString("log");
+            } catch (JSONException error) {
+                raw = "Could not read the QEMU diagnostics.";
+                ok = false;
+            }
+        }
+        if (diagnosticsRequested && resumed) {
+            String guestStatus = displayConnected ? "Display connected." : displayError;
+            String startError = state.getString("startError", "");
+            String report = (guestStatus.isEmpty() ? "" : guestStatus + "\n")
+                    + (displayTimedOut && !state.getBoolean("androidReady", false)
+                            ? "Android boot has not been confirmed.\n" : "")
+                    + (startError.isEmpty() ? "" : startError + "\n")
+                    + (ok ? "QEMU: " + vm + "\nLocal display: " + vnc + "\n\n"
+                        + (log.isEmpty() ? "The QEMU host log is empty." : log) : raw);
+            new AlertDialog.Builder(this).setTitle("Boot diagnostics").setMessage(report.strip())
+                    .setNegativeButton("Close", null)
+                    .setPositiveButton("Copy diagnostics", (dialog, which) ->
+                            getSystemService(ClipboardManager.class).setPrimaryClip(
+                                    ClipData.newPlainText("NNWReplace boot diagnostics", report.strip())))
+                    .show();
+        } else if (console != null && !displayError.isEmpty() && !log.isEmpty()) {
+            String lastLine = log.substring(log.lastIndexOf('\n') + 1);
+            if (lastLine.length() > 160) lastLine = lastLine.substring(0, 160) + "…";
+            showStatus(displayError + "\n" + lastLine, ERROR);
+        }
+        diagnosticsRequested = false;
+        if (console == null) showDashboard();
     }
 
     private void leaveConsole() {

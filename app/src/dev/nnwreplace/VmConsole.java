@@ -13,7 +13,10 @@ import java.io.BufferedInputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.EOFException;
 import java.net.InetSocketAddress;
+import java.net.ConnectException;
+import java.net.SocketTimeoutException;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -31,7 +34,8 @@ final class VmConsole extends View {
     private static final int DESKTOP_SIZE = -223;
 
     private final String password;
-    private final Consumer<String> status;
+    private final Runnable onFrame;
+    private final Consumer<String> onFailure;
     private final Object frameLock = new Object();
     private final Object sendLock = new Object();
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -44,11 +48,13 @@ final class VmConsole extends View {
     private Bitmap bitmap;
     private int width, height;
     private int pointerId = -1;
+    private boolean frameReceived;
 
-    VmConsole(Context context, String password, Consumer<String> status) {
+    VmConsole(Context context, String password, Runnable onFrame, Consumer<String> onFailure) {
         super(context);
         this.password = password;
-        this.status = status;
+        this.onFrame = onFrame;
+        this.onFailure = onFailure;
         setContentDescription("Interactive guest display");
         setFocusable(true);
     }
@@ -72,14 +78,8 @@ final class VmConsole extends View {
         }
     }
 
-    private void notifyStatus(String message) {
-        post(() -> {
-            if (!closed) status.accept(message);
-        });
-    }
-
     private void readConsole() {
-        boolean connected = false;
+        boolean authenticated = false;
         try (Socket connection = new Socket()) {
             socket = connection;
             if (closed) return;
@@ -89,15 +89,36 @@ final class VmConsole extends View {
             var input = new DataInputStream(new BufferedInputStream(connection.getInputStream()));
             var wire = new DataOutputStream(connection.getOutputStream());
             handshake(input, wire);
-            connection.setSoTimeout(0);
+            authenticated = true;
+            connection.setSoTimeout(12000);
             output = wire;
-            connected = true;
-            notifyStatus("Tap or drag to interact with the guest.");
             requestFrame(false);
-            while (!closed) readMessage(input);
+            while (!closed) {
+                boolean hasPixels = readMessage(input);
+                if (hasPixels && !frameReceived) {
+                    frameReceived = true;
+                    connection.setSoTimeout(0);
+                    post(() -> {
+                        if (!closed) onFrame.run();
+                    });
+                }
+            }
         } catch (IOException | GeneralSecurityException | RuntimeException error) {
-            notifyStatus(connected ? "Guest display disconnected." :
-                    "Display unavailable. Return to the lab to check the session.");
+            String reason;
+            if (error instanceof ConnectException) {
+                reason = "QEMU's local display port refused the connection.";
+            } else if (error instanceof SocketTimeoutException) {
+                reason = authenticated ? "QEMU did not send a display frame within 12 seconds."
+                        : "The display did not finish connecting.";
+            } else if (error instanceof EOFException || frameReceived) {
+                reason = "The guest display connection closed.";
+            } else {
+                reason = "Could not open the guest display"
+                        + (error.getMessage() == null ? "." : ": " + error.getMessage());
+            }
+            post(() -> {
+                if (!closed) onFailure.accept(reason);
+            });
         } finally {
             output = null;
         }
@@ -153,12 +174,13 @@ final class VmConsole extends View {
         }
     }
 
-    private void readMessage(DataInputStream input) throws IOException {
+    private boolean readMessage(DataInputStream input) throws IOException {
         switch (input.readUnsignedByte()) {
             case 0:
                 input.readUnsignedByte();
                 int count = input.readUnsignedShort();
                 boolean resized = false;
+                boolean hasPixels = false;
                 for (int i = 0; i < count; i++) {
                     int x = input.readUnsignedShort();
                     int y = input.readUnsignedShort();
@@ -170,21 +192,22 @@ final class VmConsole extends View {
                         resized = true;
                     } else if (encoding == RAW) {
                         readPixels(input, x, y, w, h);
+                        hasPixels = true;
                     } else {
                         throw new IOException("Unsupported framebuffer encoding");
                     }
                 }
                 postInvalidateOnAnimation();
-                requestFrame(!resized);
-                return;
+                requestFrame(!resized && (frameReceived || hasPixels));
+                return hasPixels;
             case 2:
-                return; // Bell
+                return false; // Bell
             case 3:
                 input.readFully(new byte[3]);
                 int length = input.readInt();
                 if (length < 0 || length > 1048576) throw new IOException("Invalid clipboard data");
                 input.readFully(new byte[length]);
-                return;
+                return false;
             default:
                 throw new IOException("Unsupported VNC message");
         }

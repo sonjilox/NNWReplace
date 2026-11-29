@@ -31,7 +31,7 @@ public final class TermuxResult extends BroadcastReceiver {
                 }
                 boolean running = report.getBoolean("running");
                 edit.putBoolean("running", running);
-                if (!running) edit.remove("password");
+                if (!running) edit.remove("password").remove("androidReady");
             } catch (JSONException error) {
                 ok = false;
                 message = "The emulator returned an invalid status. Check the Termux connection.";
@@ -40,15 +40,19 @@ public final class TermuxResult extends BroadcastReceiver {
         if (ok && "setup".equals(action)) edit.putBoolean("ready", true);
         if (ok && "start".equals(action)) {
             edit.putString("password", state.getString("nextPassword", ""))
-                    .putBoolean("running", true);
+                    .putBoolean("running", true).remove("androidReady").remove("diagnostics");
         }
         if (ok && "stop".equals(action)) {
-            edit.remove("password").putBoolean("running", false);
+            edit.remove("password").putBoolean("running", false).remove("androidReady");
         }
-        if (!ok || !"inspect".equals(action)) {
+        if ("diagnostics".equals(action)) {
+            edit.putString("diagnostics", message).putBoolean("diagnosticsOk", ok);
+        } else if (!ok || !"inspect".equals(action)) {
             edit.putString("result", message.length() > 1400 ? message.substring(0, 1400) : message)
                     .putBoolean("resultOk", ok);
         }
+        if ("start".equals(action)) edit.putString("startError", ok ? "" : message);
+        if (ok && "import-sample".equals(action)) edit.putString("image13", "iso");
         edit.remove("nextPassword").putBoolean("pending", false).apply();
     }
 }

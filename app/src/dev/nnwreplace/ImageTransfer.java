@@ -1,12 +1,10 @@
 package dev.nnwreplace;
 
-import android.content.ContentResolver;
-import android.net.Uri;
-
 import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -17,8 +15,13 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Locale;
 import java.util.function.LongConsumer;
+import java.util.function.Consumer;
 
 final class ImageTransfer implements AutoCloseable {
+    @FunctionalInterface
+    interface Source {
+        InputStream open() throws IOException;
+    }
     private final ServerSocket server;
     private final byte[] token = new byte[24];
     private volatile Socket client;
@@ -46,11 +49,11 @@ final class ImageTransfer implements AutoCloseable {
         return server.getLocalPort();
     }
 
-    void start(ContentResolver resolver, Uri uri, LongConsumer progress) {
-        new Thread(() -> serve(resolver, uri, progress), "image-import").start();
+    void start(Source source, LongConsumer progress, Consumer<Exception> failure) {
+        new Thread(() -> serve(source, progress, failure), "image-import").start();
     }
 
-    private void serve(ContentResolver resolver, Uri uri, LongConsumer progress) {
+    private void serve(Source source, LongConsumer progress, Consumer<Exception> failure) {
         byte[] expected = token().getBytes(StandardCharsets.US_ASCII);
         long deadline = android.os.SystemClock.elapsedRealtime() + 30000;
         try {
@@ -61,31 +64,34 @@ final class ImageTransfer implements AutoCloseable {
                     connection.setSoTimeout(1000);
                     var input = new DataInputStream(connection.getInputStream());
                     if (!MessageDigest.isEqual(expected, input.readNBytes(expected.length))) continue;
-                    send(resolver, uri, progress, connection);
+                    try {
+                        send(source, progress, connection);
+                    } catch (IOException | SecurityException error) {
+                        if (!closed) failure.accept(error);
+                    }
                     return;
                 } catch (SocketTimeoutException timeout) {
-                    // Continue listening for Termux until the connection deadline.
+                    // Keep listening for Termux until the connection deadline.
                 } finally {
                     client = null;
                 }
             }
-        } catch (IOException | SecurityException error) {
-            // A truncated stream makes the Termux importer reject the file.
+        } catch (IOException error) {
+            if (!closed) failure.accept(error);
         } finally {
             close();
         }
     }
 
-    private void send(ContentResolver resolver, Uri uri, LongConsumer progress, Socket connection)
-            throws IOException {
-        try (var file = resolver.openInputStream(uri);
-             var wire = new DataOutputStream(new BufferedOutputStream(connection.getOutputStream()))) {
-            if (file == null) throw new IOException("Cannot open selected image.");
+    private void send(Source source, LongConsumer progress, Socket connection) throws IOException {
+        try (var file = source.open()) {
+            if (file == null) throw new IOException("Cannot open the selected image.");
+            var wire = new DataOutputStream(new BufferedOutputStream(connection.getOutputStream()));
             byte[] chunk = new byte[256 * 1024];
             long written = 0;
             long reported = 0;
             int count;
-            while ((count = file.read(chunk)) >= 0) {
+            while (!closed && (count = file.read(chunk)) >= 0) {
                 if (count == 0) continue;
                 wire.writeInt(count);
                 wire.write(chunk, 0, count);
@@ -95,6 +101,8 @@ final class ImageTransfer implements AutoCloseable {
                     reported = written;
                 }
             }
+            if (closed) return;
+            progress.accept(written);
             wire.writeInt(0);
             wire.flush();
         }

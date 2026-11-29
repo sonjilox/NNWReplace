@@ -9,18 +9,19 @@ NNWReplace runs an Android guest on the phone through QEMU in Termux. It imports
 1. Install the APK and open **NNWReplace**. If Termux is missing, tap **Get Termux** to open the official F-Droid listing and install it.
 2. Tap **Copy command and open Termux**. Wait for Termux to finish its first launch, then paste the command at the prompt and press Enter. It enables Termux's documented external command setting. Return to NNWReplace.
 3. Tap **Connect and install** and allow the requested Termux command permission. NNWReplace installs and checks the emulator packages automatically. If Android does not show a permission prompt, tap **Open app permissions** and enable the Termux command permission there. Allow that permission only for apps you trust. [Termux documentation](https://github.com/termux/termux-app/wiki/RUN_COMMAND-Intent)
-4. Select an Android slot and tap **Import image**. Pick an ISO or QCOW2 using the Android file picker. Keep NNWReplace open until the import finishes. If you need an image, the empty Android 13 slot has a **Get Android 13 sample** button. The upstream ISO is about 2.34 GB. The phone needs room for both the download and its imported copy.
-5. Pick a performance profile and tap **Boot Android**. The guest display opens when QEMU starts. Booting a guest can take several minutes under software emulation. Use **Stop VM** to end the session.
+4. Select the empty Android 13 slot and tap **Try Android 13** to download and install the sample directly into Termux. The download is 2.34 GB and needs at least 2.88 GB free, including working space. Keep NNWReplace open until it finishes. To use your own ISO or QCOW2, choose a slot and tap **Import image** instead.
+5. Pick a performance profile and tap **Boot Android**. The console shows when QEMU starts and when the first frame arrives. Once the Android home screen is usable, tap **Mark Android ready** and confirm. Boot can take several minutes under software emulation.
+6. If the display fails, use **Retry display** or **Boot diagnostics**. **Copy diagnostics** copies the display error, QEMU status, and recent QEMU host log to the clipboard. Use **Stop VM** to end the session.
 
 ## Compatibility
 
 - Host target: Xiaomi 13, 14, 15 and 17 with Android 13 or later and 64-bit Termux. These devices have yet to be tested in person.
-- Guest images: bootable BIOS x86-64 ISO files and standalone BIOS QCOW2 disks. Slots 13–17 are labels for your files. Only Android 13 has a linked sample.
+- Guest images: bootable BIOS x86-64 ISO files and standalone BIOS QCOW2 disks. Slots 13–17 are labels for your files. The in-app sample is available for Android 13.
 - Xiaomi OTA packages, fastboot bundles, and Xiaomi-specific drivers require their target hardware. This app emulates a PC. A locked phone's own boot process is governed by Verified Boot. [Android Open Source Project](https://source.android.com/docs/security/features/verifiedboot/device-state)
 
 ## Android 13 Live on Bliss OS
 
-The sample link opens the official [Bliss OS 16.9.7 FOSS x86-64 ISO from 2024-10-11](https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Generic/Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso/download). With that ISO, select **VM and other options → Vbox/VMWare - No HW Acceleration** in the guest boot menu. [Bliss OS graphics documentation](https://docs.blissos.org/knowledgebase/troubleshooting/graphics-troubleshooting/)
+**Try Android 13** streams the official [Bliss OS 16.9.7 FOSS x86-64 ISO from 2024-10-11](https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Generic/Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso/download) to Termux. It checks the exact byte count and the upstream SHA-256 before applying the live boot profile and installing the ISO. An interrupted or canceled transfer leaves the slot empty. When importing the original ISO manually, select **VM and other options → Vbox/VMWare - No HW Acceleration** in its boot menu. [Bliss OS graphics documentation](https://docs.blissos.org/knowledgebase/troubleshooting/graphics-troubleshooting/)
 
 To build the optional NNWReplace live ISO on a computer with Python 3.11 or later, run:
 
