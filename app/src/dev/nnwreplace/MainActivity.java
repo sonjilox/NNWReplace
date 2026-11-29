@@ -10,7 +10,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
-import android.graphics.Color;
+import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -24,13 +24,11 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
-import android.widget.Spinner;
 import android.widget.TextView;
 
 import java.io.IOException;
@@ -53,13 +51,21 @@ public final class MainActivity extends Activity {
             + "termux-reload-settings";
     private static final int PICK_IMAGE = 40;
     private static final int GRANT_TERMUX = 41;
-    private static final int BG = Color.rgb(13, 19, 24);
-    private static final int PANEL = Color.rgb(24, 34, 41);
-    private static final int STROKE = Color.rgb(47, 63, 72);
-    private static final int TEXT = Color.rgb(241, 248, 249);
-    private static final int MUTED = Color.rgb(173, 192, 200);
-    private static final int MINT = Color.rgb(149, 246, 207);
-    private static final int ERROR = Color.rgb(255, 186, 165);
+    private static final int BG = 0xff1d201c;
+    private static final int WELL = 0xff111410;
+    private static final int STROKE = 0xff4a4f43;
+    private static final int TEXT = 0xfff3ebd7;
+    private static final int MUTED = 0xffc1bcac;
+    private static final int PLATE = 0xffe9dec4;
+    private static final int INK = 0xff282a23;
+    private static final int PHONE_LABEL = 0xff56564a;
+    private static final int AMBER = 0xfff2a47c;
+    private static final int READY = 0xffbfd39c;
+    private static final int ERROR = 0xffffbdab;
+    private static final int RUST = 0xffa43b20;
+    private static final Typeface DISPLAY = Typeface.create("sans-serif-condensed", Typeface.BOLD);
+    private static final Typeface MONO = Typeface.create("monospace", Typeface.NORMAL);
+    private static final String[] PROFILES = {"Light", "Balanced", "High", "Maximum"};
     private static final int[] BUDGETS = {35, 50, 70, 80};
     private static final long MIB = 1024L * 1024L;
 
@@ -87,7 +93,7 @@ public final class MainActivity extends Activity {
                 } else if (console == null || ("stop".equals(action) && ok)) {
                     showDashboard();
                 } else {
-                    showStatus(preferences.getString("result", ""), ok ? MINT : ERROR);
+                    showStatus(preferences.getString("result", ""), ok ? READY : ERROR);
                 }
                 if (ok && ("setup".equals(action) || "import-stream".equals(action)
                         || "remove".equals(action))) {
@@ -191,24 +197,27 @@ public final class MainActivity extends Activity {
         text.setText(title);
         text.setTextSize(size);
         text.setTextColor(color);
-        text.setLineSpacing(dp(3), 1);
-        if (bold) text.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        var params = new LinearLayout.LayoutParams(-1, -2);
-        params.bottomMargin = dp(7);
-        parent.addView(text, params);
+        text.setLineSpacing(dp(2), 1);
+        if (bold) text.setTypeface(DISPLAY);
+        parent.addView(text, new LinearLayout.LayoutParams(-1, -2));
         return text;
     }
 
-    private LinearLayout card(LinearLayout parent) {
-        var panel = column();
-        panel.setPadding(dp(16), dp(16), dp(16), dp(12));
-        var background = shape(PANEL, 20);
-        background.setStroke(dp(1), STROKE);
-        panel.setBackground(background);
-        var params = new LinearLayout.LayoutParams(-1, -2);
-        params.topMargin = dp(14);
-        parent.addView(panel, params);
-        return panel;
+    private TextView caption(LinearLayout parent, String title, int color) {
+        var text = label(parent, title, 11, color, false);
+        text.setTypeface(MONO);
+        text.setLetterSpacing(.09f);
+        return text;
+    }
+
+    private void space(LinearLayout parent, int height) {
+        parent.addView(new View(this), new LinearLayout.LayoutParams(1, dp(height)));
+    }
+
+    private void rule(LinearLayout parent, int color) {
+        var line = new View(this);
+        line.setBackgroundColor(color);
+        parent.addView(line, new LinearLayout.LayoutParams(-1, dp(1)));
     }
 
     private Button button(LinearLayout parent, String title, boolean primary,
@@ -216,28 +225,37 @@ public final class MainActivity extends Activity {
         var button = new Button(this);
         button.setText(title);
         button.setAllCaps(false);
-        button.setTextSize(14);
-        button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        button.setTextColor(enabled ? (primary ? BG : TEXT) : MUTED);
+        button.setTextSize(15);
+        button.setTypeface(DISPLAY);
+        button.setLetterSpacing(.018f);
+        button.setTextColor(enabled && primary ? INK : enabled ? TEXT : MUTED);
         button.setMinHeight(dp(48));
         button.setMinimumWidth(0);
-        button.setPadding(dp(7), dp(8), dp(7), dp(8));
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x30487a70),
-                shape(enabled && primary ? MINT : STROKE, 13), null));
+        button.setPadding(dp(9), dp(9), dp(9), dp(9));
+        var border = shape(enabled && primary ? AMBER : WELL, 8);
+        border.setStroke(dp(1), enabled && primary ? AMBER : STROKE);
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44ae906d), border, null));
         button.setEnabled(enabled);
         button.setOnClickListener(view -> action.run());
         boolean horizontal = parent.getOrientation() == LinearLayout.HORIZONTAL;
         var params = new LinearLayout.LayoutParams(horizontal ? 0 : -1, -2, horizontal ? 1 : 0);
-        params.topMargin = dp(7);
-        if (horizontal && parent.getChildCount() > 0) params.leftMargin = dp(6);
+        params.topMargin = dp(8);
+        if (horizontal && parent.getChildCount() > 0) params.leftMargin = dp(7);
         parent.addView(button, params);
         return button;
     }
 
     private LinearLayout row(LinearLayout parent) {
         var controls = new LinearLayout(this);
+        controls.setGravity(Gravity.CENTER_VERTICAL);
         parent.addView(controls, new LinearLayout.LayoutParams(-1, -2));
         return controls;
+    }
+
+    private LinearLayout weightedColumn(LinearLayout parent) {
+        var section = column();
+        parent.addView(section, new LinearLayout.LayoutParams(0, -2, 1));
+        return section;
     }
 
     private void showDashboard() {
@@ -248,139 +266,246 @@ public final class MainActivity extends Activity {
         }
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         layout();
+        boolean readyNow = ready();
+        boolean running = readyNow && state.getBoolean("running", false);
+        boolean busy = pending() && !"inspect".equals(state.getString("action", ""));
+        int slot = state.getInt("slot", 13);
+        String format = state.getString("image" + slot, "");
+        var frame = column();
+        int width = Math.min(getResources().getDisplayMetrics().widthPixels, dp(620));
+        var frameParams = new LinearLayout.LayoutParams(width, -1);
+        frameParams.gravity = Gravity.CENTER_HORIZONTAL;
+        root.addView(frame, frameParams);
         dashboard = new ScrollView(this);
         dashboard.setFillViewport(true);
         dashboard.setClipToPadding(false);
-        root.addView(dashboard, new LinearLayout.LayoutParams(-1, -1));
+        frame.addView(dashboard, new LinearLayout.LayoutParams(-1, 0, 1));
         var content = column();
         content.setPadding(dp(20), dp(18), dp(20), dp(24));
-        var viewport = new android.widget.FrameLayout.LayoutParams(
-                Math.min(getResources().getDisplayMetrics().widthPixels, dp(580)),
-                -2, Gravity.CENTER_HORIZONTAL);
-        dashboard.addView(content, viewport);
+        dashboard.addView(content);
 
-        label(content, "NNWReplace", 15, MINT, true);
-        label(content, "Android lab", 34, TEXT, true);
-        label(content, "Boot a guest system on this phone.", 16, MUTED, false);
+        showHeader(content, running ? "GUEST RUNNING" : readyNow ? "ENGINE READY" : "ENGINE OFFLINE",
+                running || readyNow);
+        space(content, 20);
+        if (readyNow) showLab(content, slot, format, running, busy);
+        else showSetup(content, busy);
 
+        space(content, 14);
         var feedback = column();
-        content.addView(feedback);
-        status = label(feedback, "", 14, MINT, false);
+        content.addView(feedback, new LinearLayout.LayoutParams(-1, -2));
+        status = label(feedback, "", 14, READY, false);
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
-        feedback.addView(progress, new LinearLayout.LayoutParams(-1, dp(8)));
+        progress.setProgressTintList(ColorStateList.valueOf(AMBER));
+        progress.setIndeterminateTintList(ColorStateList.valueOf(AMBER));
+        feedback.addView(progress, new LinearLayout.LayoutParams(-1, dp(10)));
         updateFeedback();
-        if (pending() && "import-stream".equals(state.getString("action", ""))) {
+        if (busy && "import-stream".equals(state.getString("action", ""))) {
             button(feedback, "Cancel import", false, true, this::cancelImport);
         }
-        if (ready()) showLab(content);
-        else showSetup(content);
-        button(content, "Help and supported images", false, true, () -> openLink(HELP));
-        ScrollView current = dashboard;
-        current.post(() -> current.scrollTo(0, scrollY));
-    }
 
-    private void showSetup(LinearLayout content) {
-        var panel = card(content);
-        label(panel, "Set up the emulator", 22, TEXT, true);
-        if (!termuxInstalled()) {
-            label(panel, "Install Termux", 16, TEXT, true);
-            label(panel, "Termux provides the QEMU engine. Install it from F-Droid, "
-                    + "then return here to connect it.", 14, MUTED, false);
-            button(panel, "Get Termux", true, true,
-                    () -> openLink("https://f-droid.org/packages/com.termux/"));
-            return;
-        }
-        label(panel, "Connect Termux", 16, TEXT, true);
-        label(panel, "Copy the connection command. Paste it into Termux and press Enter. "
-                + "Return here to grant access and install QEMU.", 14, MUTED, false);
-        button(panel, "Copy command and open Termux", false, !pending(), this::copyAndOpen);
-        button(panel, "Connect and install", true, !pending(), this::install);
-        if (!granted()) {
-            button(panel, "Open app permissions", false, true, this::openPermissions);
-        }
-    }
-
-    private void showLab(LinearLayout content) {
-        boolean busy = pending() && !"inspect".equals(state.getString("action", ""));
-        boolean running = state.getBoolean("running", false);
-        if (running) {
-            var session = card(content);
-            label(session, "Guest session running", 21, MINT, true);
-            label(session, "Stop the session to launch another image.", 14, MUTED, false);
-            LinearLayout actions = row(session);
-            button(actions, "Open console", true, !busy && state.contains("password"),
+        rule(frame, STROKE);
+        var dock = column();
+        dock.setPadding(dp(20), 0, dp(20), dp(10));
+        frame.addView(dock, new LinearLayout.LayoutParams(-1, -2));
+        if (readyNow && running) {
+            var actions = row(dock);
+            button(actions, "Open guest console", true, !busy && state.contains("password"),
                     this::openConsole);
             button(actions, "Stop VM", false, !busy, () -> run("stop", 20000));
+        } else if (readyNow && format.isEmpty()) {
+            button(dock, "Import image", true, !busy, () -> chooseImage(slot));
+        } else if (readyNow) {
+            button(dock, "Boot Android " + slot, true, !busy, () -> startVm(slot));
+        } else if (!termuxInstalled()) {
+            button(dock, "Get Termux", true, true,
+                    () -> openLink("https://f-droid.org/packages/com.termux/"));
+        } else {
+            button(dock, busy ? "Preparing the engine…" : "Connect and install",
+                    true, !busy, this::install);
+        }
+        ScrollView current = dashboard;
+        current.post(() -> {
+            if (current != dashboard) return;
+            current.scrollTo(0, scrollY);
+            if (busy || (!"inspect".equals(state.getString("action", ""))
+                    && !state.getBoolean("resultOk", true))) {
+                revealFeedback();
+            }
+        });
+    }
+
+    private void showHeader(LinearLayout content, String stateLabel, boolean active) {
+        var top = row(content);
+        var brand = weightedColumn(top);
+        var identity = label(brand, "NNWReplace", 25, TEXT, true);
+        identity.setLetterSpacing(-.01f);
+        var stateColumn = column();
+        top.addView(stateColumn, new LinearLayout.LayoutParams(-2, -2));
+        var stateMark = caption(stateColumn, "●  " + stateLabel, active ? READY : AMBER);
+        stateMark.setGravity(Gravity.END);
+    }
+
+    private LinearLayout faceplate(LinearLayout content) {
+        var front = column();
+        front.setPadding(dp(14), dp(12), dp(14), dp(14));
+        var surround = shape(PLATE, 13);
+        surround.setStroke(dp(2), 0xffc7baa0);
+        front.setBackground(surround);
+        content.addView(front, new LinearLayout.LayoutParams(-1, -2));
+        return front;
+    }
+
+    private int headingSize() {
+        Configuration configuration = getResources().getConfiguration();
+        return configuration.screenWidthDp < 350 || configuration.fontScale > 1.3f ? 34 : 41;
+    }
+
+    private void diagram(LinearLayout row, boolean connected, int width, int height) {
+        if (getResources().getConfiguration().fontScale > 1.5f) return;
+        row.addView(new SignalDiagram(this, connected),
+                new LinearLayout.LayoutParams(dp(width), dp(height)));
+    }
+
+    private void showSetup(LinearLayout content, boolean busy) {
+        boolean installed = termuxInstalled();
+        var front = faceplate(content);
+        var intro = row(front);
+        var wording = weightedColumn(intro);
+        caption(wording, installed ? "STEP 2 / 2" : "STEP 1 / 2", PHONE_LABEL);
+        label(wording, installed ? "Connect\nTermux" : "Install\nTermux", headingSize(), INK, true);
+        diagram(intro, installed, 91, 112);
+        space(front, 8);
+        rule(front, 0xffc7baa0);
+        space(front, 10);
+        label(front, installed
+                ? "Enable the connection in Termux once. NNWReplace installs QEMU after you grant access."
+                : "Termux provides the engine that runs Android images on this phone.",
+                15, INK, false);
+        space(content, 12);
+        if (installed) {
+            label(content, "Copy the command, paste it in Termux and press Enter. "
+                    + "Then return to NNWReplace.", 15, MUTED, false);
+            button(content, "Copy command and open Termux", false, !busy, this::copyAndOpen);
+            if (!granted()) {
+                button(content, "Open app permissions", false, !busy, this::openPermissions);
+            }
+        } else {
+            label(content, "Install it from F-Droid, open it once, then return here.", 15, MUTED, false);
+        }
+        button(content, "Setup guide", false, !busy, () -> openLink(HELP));
+    }
+
+    private void showLab(LinearLayout content, int slot, String format, boolean running, boolean busy) {
+        boolean hasImage = !format.isEmpty();
+        var front = faceplate(content);
+        var info = row(front);
+        var wording = weightedColumn(info);
+        caption(wording, "GUEST SLOT", PHONE_LABEL);
+        var heading = label(wording, "Android " + slot, headingSize(), INK, true);
+        heading.setLetterSpacing(-.018f);
+        label(wording, hasImage ? format.toUpperCase(Locale.ROOT) + " image installed" : "No image installed",
+                14, hasImage ? INK : PHONE_LABEL, true);
+        diagram(info, hasImage, 75, 82);
+        space(front, 10);
+        var slots = row(front);
+        for (int version = 13; version <= 17; version++) {
+            int target = version;
+            boolean filled = !state.getString("image" + version, "").isEmpty();
+            selectKey(slots, Integer.toString(version), "Android " + version
+                    + (filled ? ", image installed" : ", empty"), version == slot, filled, !busy, true,
+                    () -> {
+                        if (target == slot) return;
+                        state.edit().putInt("slot", target).apply();
+                        showDashboard();
+                    });
         }
 
-        int slot = state.getInt("slot", 13);
-        var image = card(content);
-        label(image, "Guest image", 21, TEXT, true);
-        var versions = new String[5];
-        for (int i = 0; i < versions.length; i++) {
-            String format = state.getString("image" + (13 + i), "");
-            versions[i] = "Android " + (13 + i) + (format.isEmpty() ? "  ·  Empty"
-                    : "  ·  " + format.toUpperCase(Locale.ROOT) + " ready");
-        }
-        image.addView(picker(versions, slot - 13, !busy, next -> {
-            if (next + 13 == state.getInt("slot", 13)) return;
-            state.edit().putInt("slot", next + 13).apply();
-            showDashboard();
-        }));
-        boolean hasImage = !state.getString("image" + slot, "").isEmpty();
-        if (hasImage) {
-            button(image, "Remove image", false, !busy && !running, () -> confirmRemove(slot));
-        } else {
-            label(image, "Choose a bootable x86-64 ISO or QCOW2 image.", 14, MUTED, false);
-            button(image, "Import image", true, !busy && !running, () -> chooseImage(slot));
-            if (slot == 13) button(image, "Get Android 13 sample", false, !busy,
+        space(content, 17);
+        if (hasImage && !running) {
+            showPerformance(content, busy);
+        } else if (!hasImage && !running) {
+            caption(content, "IMAGE FORMAT", AMBER);
+            label(content, "Bootable x86-64 ISO or QCOW2.", 16, TEXT, true);
+            if (slot == 13) button(content, "Get Android 13 sample", false, !busy,
                     () -> openLink(SAMPLE));
         }
-
-        if (hasImage && !running) {
-            var launch = card(content);
-            label(launch, "Performance", 21, TEXT, true);
-            var estimate = new TextView(this);
-            launch.addView(picker(new String[]{"35%  ·  Light", "50%  ·  Balanced",
-                    "70%  ·  High", "80%  ·  Maximum"}, state.getInt("budget", 1),
-                    !busy, position -> {
-                        state.edit().putInt("budget", position).apply();
-                        updateEstimate(estimate);
-                    }));
-            estimate.setTextColor(MUTED);
-            estimate.setTextSize(14);
-            launch.addView(estimate);
-            updateEstimate(estimate);
-            button(launch, "Start Android " + slot, true, !busy, () -> startVm(slot));
+        if (!running) {
+            space(content, 8);
+            var tools = row(content);
+            if (hasImage) button(tools, "Remove image", false, !busy, () -> confirmRemove(slot));
+            button(tools, "Setup & help", false, !busy, this::showHelp);
         }
-        button(content, "Check emulator setup", false, !busy && !running, this::install);
     }
 
-    private Spinner picker(String[] values, int selection, boolean enabled,
-                           java.util.function.IntConsumer selected) {
-        var spinner = new Spinner(this);
-        var adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, values);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        spinner.setAdapter(adapter);
-        spinner.setMinimumHeight(dp(50));
-        spinner.setSelection(selection);
-        spinner.setEnabled(enabled);
-        spinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(android.widget.AdapterView<?> view,
-                    View item, int position, long id) {
-                if (view.isAttachedToWindow()) selected.accept(position);
-            }
-            @Override public void onNothingSelected(android.widget.AdapterView<?> view) {}
-        });
-        return spinner;
-    }
-
-    private void updateEstimate(TextView estimate) {
+    private void showPerformance(LinearLayout content, boolean busy) {
+        int selection = state.getInt("budget", 1);
         int[] limits = resourceLimits();
-        estimate.setText(limits[0] < 1536 ? "Not enough free memory to start a guest."
-                : String.format(Locale.ROOT, "%.1f GiB guest memory  ·  %d virtual CPUs",
-                        limits[0] / 1024.0, limits[1]));
+        var metrics = row(content);
+        var ram = weightedColumn(metrics);
+        var cpu = weightedColumn(metrics);
+        caption(ram, "GUEST MEMORY", AMBER);
+        label(ram, String.format(Locale.ROOT, "%.1f GiB", limits[0] / 1024.0), 31, TEXT, true);
+        caption(cpu, "VIRTUAL CORES", AMBER);
+        label(cpu, Integer.toString(limits[1]), 31, TEXT, true);
+        space(content, 6);
+        rule(content, STROKE);
+        space(content, 11);
+        caption(content, "PERFORMANCE PROFILE", MUTED);
+        label(content, PROFILES[selection], 18, TEXT, true);
+        space(content, 6);
+        var selector = row(content);
+        for (int index = 0; index < BUDGETS.length; index++) {
+            int target = index;
+            selectKey(selector, BUDGETS[index] + "%", PROFILES[index] + ", " + BUDGETS[index]
+                    + " percent", index == selection, false, !busy, false, () -> {
+                        if (target == selection) return;
+                        state.edit().putInt("budget", target).apply();
+                        showDashboard();
+                    });
+        }
+        if (limits[0] < 1536) {
+            space(content, 8);
+            label(content, "Free up memory before booting a guest.", 14, ERROR, false);
+        }
+    }
+
+    private void selectKey(LinearLayout row, String title, String spoken, boolean active,
+                           boolean filled, boolean enabled, boolean light, Runnable action) {
+        var key = new Button(this);
+        key.setAllCaps(false);
+        key.setText(filled ? title + "\n●" : title);
+        key.setTypeface(MONO);
+        key.setTextSize(14);
+        key.setTextColor(active ? light ? TEXT : INK : light ? INK : TEXT);
+        key.setPadding(dp(2), 0, dp(2), 0);
+        key.setMinHeight(dp(49));
+        key.setMinimumWidth(0);
+        key.setSelected(active);
+        key.setEnabled(enabled);
+        key.setContentDescription(spoken + (active ? ", selected" : ""));
+        var enclosure = shape(active ? light ? INK : AMBER : light ? 0xffd8cbb0 : WELL, 6);
+        enclosure.setStroke(dp(1), active && light ? RUST : light ? 0xffb7a88c : STROKE);
+        key.setBackground(new RippleDrawable(ColorStateList.valueOf(0x43736b53), enclosure, null));
+        var params = new LinearLayout.LayoutParams(0, -2, 1);
+        if (row.getChildCount() > 0) params.leftMargin = dp(5);
+        row.addView(key, params);
+        key.setOnClickListener(view -> action.run());
+    }
+
+    private void showHelp() {
+        new AlertDialog.Builder(this).setTitle("Emulator setup")
+                .setItems(new String[]{"Check Termux packages", "Open setup guide"},
+                        (dialog, choice) -> {
+                            if (choice == 0) install();
+                            else openLink(HELP);
+                        }).setNegativeButton("Close", null).show();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (console == null) showDashboard();
     }
 
     private int[] resourceLimits() {
@@ -405,17 +530,17 @@ public final class MainActivity extends Activity {
             if (measuring) progress.setProgress((int) Math.min(100, transferred * 100 / imageSize));
             switch (action) {
                 case "setup":
-                    showStatus("Checking Termux and installing missing packages…", MINT);
+                    showStatus("Checking Termux and installing missing packages…", READY);
                     break;
                 case "import-stream":
                     showStatus(String.format(Locale.ROOT, "Importing image · %d MiB copied",
-                            transferred / MIB), MINT);
+                            transferred / MIB), READY);
                     break;
                 case "start":
-                    showStatus("Starting the virtual machine…", MINT);
+                    showStatus("Starting the virtual machine…", READY);
                     break;
                 default:
-                    showStatus("Updating the virtual machine…", MINT);
+                    showStatus("Updating the virtual machine…", READY);
             }
             return;
         }
@@ -424,7 +549,7 @@ public final class MainActivity extends Activity {
         if (message.contains("allow-external-apps")) {
             message = "Run the connection command in Termux, then tap Connect and install again.";
         }
-        showStatus(message, state.getBoolean("resultOk", false) ? MINT : ERROR);
+        showStatus(message, state.getBoolean("resultOk", false) ? READY : ERROR);
     }
 
     private void showStatus(String message, int color) {
@@ -432,6 +557,14 @@ public final class MainActivity extends Activity {
         status.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
         status.setTextColor(color);
         status.setText(message);
+        if (color == ERROR && !message.isEmpty()) status.post(this::revealFeedback);
+    }
+
+    private void revealFeedback() {
+        if (dashboard != null && status != null && status.isShown()) {
+            status.requestRectangleOnScreen(new android.graphics.Rect(
+                    0, 0, status.getWidth(), status.getHeight()), true);
+        }
     }
 
     private void startVm(int slot) {
@@ -603,7 +736,7 @@ public final class MainActivity extends Activity {
             if ("start".equals(action)) edit.putString("nextPassword", args[3]);
             edit.apply();
             if (console == null) showDashboard();
-            else showStatus("Stopping the virtual machine…", MINT);
+            else showStatus("Stopping the virtual machine…", READY);
             if (startService(request) == null) throw new IOException("Termux service unavailable");
             scheduleTimeout(sequence, deadline);
             return true;
@@ -640,15 +773,21 @@ public final class MainActivity extends Activity {
             return insets;
         });
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        label(root, "Guest console", 23, TEXT, true);
+        showHeader(root, "GUEST RUNNING", true);
+        space(root, 10);
         console = new VmConsole(this, password, message -> showStatus(message, MUTED));
-        root.addView(console, new LinearLayout.LayoutParams(-1, 0, 1f));
+        var screen = new android.widget.FrameLayout(this);
+        screen.setPadding(dp(2), dp(2), dp(2), dp(2));
+        screen.setBackground(shape(STROKE, 8));
+        screen.addView(console, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        root.addView(screen, new LinearLayout.LayoutParams(-1, 0, 1f));
         var controls = row(root);
         button(controls, "Lab", false, true, this::leaveConsole);
         button(controls, "Back", false, true, () -> console.key(0xff1b));
         button(controls, "Type", false, true, this::typeInGuest);
         button(controls, "Stop VM", true, true, () -> run("stop", 20000));
-        status = label(root, "Connecting to the guest display…", 14, MUTED, false);
+        space(root, 6);
+        status = label(root, "Connecting to the guest display…", 13, MUTED, false);
         console.connect();
     }
 

@@ -10,7 +10,7 @@ NNWReplace runs an Android guest on the phone through QEMU in Termux. It imports
 2. Tap **Copy command and open Termux**. Wait for Termux to finish its first launch, then paste the command at the prompt and press Enter. It enables Termux's documented external command setting. Return to NNWReplace.
 3. Tap **Connect and install** and allow the requested Termux command permission. NNWReplace installs and checks the emulator packages automatically. If Android does not show a permission prompt, tap **Open app permissions** and enable the Termux command permission there. Allow that permission only for apps you trust. [Termux documentation](https://github.com/termux/termux-app/wiki/RUN_COMMAND-Intent)
 4. Select an Android slot and tap **Import image**. Pick an ISO or QCOW2 using the Android file picker. Keep NNWReplace open until the import finishes. If you need an image, the empty Android 13 slot has a **Get Android 13 sample** button. The upstream ISO is about 2.34 GB. The phone needs room for both the download and its imported copy.
-5. Pick a performance profile and tap **Start Android**. The guest display opens when QEMU starts. Booting a guest can take several minutes under software emulation. Use **Stop VM** to end the session.
+5. Pick a performance profile and tap **Boot Android**. The guest display opens when QEMU starts. Booting a guest can take several minutes under software emulation. Use **Stop VM** to end the session.
 
 ## Compatibility
 
