@@ -3,6 +3,7 @@
 import argparse
 from contextlib import contextmanager
 import fcntl
+import hmac
 import hashlib
 import json
 import os
@@ -10,6 +11,7 @@ from pathlib import Path
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import tempfile
 import time
@@ -105,34 +107,85 @@ def validate_disk(file):
         raise ValueError("QCOW2 uses an unsupported header or external data file.")
 
 
+def save_image(version, blocks, expected_hash=None, expected_size=None):
+    if installed(version):
+        raise ValueError("This slot already has an image. Remove it first.")
+    capacity = shutil.disk_usage(ROOT).free - 512 * 1024**2
+    if capacity <= 0 or (expected_size is not None and expected_size > capacity):
+        raise ValueError("Free up space for the image and 512 MiB of working storage.")
+    digest = hashlib.sha256()
+    total = 0
+    with tempfile.NamedTemporaryFile(dir=ROOT, prefix=".import-", delete=False) as output:
+        temporary = Path(output.name)
+        try:
+            for block in blocks:
+                total += len(block)
+                if total > capacity:
+                    raise ValueError("There is not enough free space for this image.")
+                output.write(block)
+                digest.update(block)
+            output.flush()
+            if expected_size is not None and total != expected_size:
+                raise ValueError("The image size changed during import.")
+            if expected_hash and not hmac.compare_digest(expected_hash.lower(), digest.hexdigest()):
+                raise ValueError("SHA-256 does not match the publisher's checksum.")
+            kind = image_format(temporary)
+            if kind == "qcow2":
+                validate_disk(temporary)
+            temporary.chmod(0o400)
+            temporary.rename(ROOT / f"android-{version}.{kind}")
+        finally:
+            temporary.unlink(missing_ok=True)
+    print(f"Imported Android {version} ({kind.upper()}).")
+
+
 def import_image(args):
     source = args.source.resolve()
     if not source.is_file():
         raise ValueError("Choose a regular ISO or QCOW2 file.")
-    kind = image_format(source)
-    if kind == "qcow2":
-        validate_disk(source)
-    if shutil.disk_usage(ROOT).free < source.stat().st_size + 512 * 1024**2:
-        raise ValueError("Free up room for the image and at least 512 MiB of working space.")
-    target = ROOT / f"android-{args.version}.{kind}"
-    if target.exists() or installed(args.version):
-        raise ValueError("This Android slot already has an image. Remove it first.")
-    digest = hashlib.sha256()
-    with tempfile.NamedTemporaryFile(dir=ROOT, prefix=".import-", delete=False) as output:
-        temporary = Path(output.name)
-        try:
-            with source.open("rb") as input_file:
-                for block in iter(lambda: input_file.read(1024 * 1024), b""):
-                    output.write(block)
-                    digest.update(block)
-            output.flush()
-            if args.sha256 and args.sha256.lower() != digest.hexdigest():
-                raise ValueError("SHA-256 does not match the publisher's checksum.")
-            temporary.chmod(0o400)
-            temporary.rename(target)
-        finally:
-            temporary.unlink(missing_ok=True)
-    print(f"Android {args.version}: {kind}, SHA-256 {digest.hexdigest()}")
+    with source.open("rb") as input_file:
+        save_image(args.version, iter(lambda: input_file.read(1024 * 1024), b""),
+                   args.sha256, source.stat().st_size)
+
+
+def receive_image(args):
+    if not 1024 <= args.port <= 65535 or not re.fullmatch(r"[a-f0-9]{48}", args.token):
+        raise ValueError("Invalid local import session.")
+
+    def blocks(stream):
+        while True:
+            header = stream.read(4)
+            if len(header) != 4:
+                raise EOFError("The image transfer was interrupted.")
+            size, = struct.unpack(">I", header)
+            if size == 0:
+                break
+            if size > 256 * 1024:
+                raise ValueError("Invalid image transfer frame.")
+            block = stream.read(size)
+            if len(block) != size:
+                raise EOFError("The image transfer was interrupted.")
+            yield block
+
+    with socket.create_connection(("127.0.0.1", args.port), timeout=30) as connection:
+        connection.sendall(args.token.encode("ascii"))
+        with connection.makefile("rb") as stream:
+            size = args.size if args.size >= 0 else None
+            save_image(args.version, blocks(stream), expected_size=size)
+
+
+def vm_running():
+    try:
+        with Qmp():
+            return True
+    except (FileNotFoundError, ConnectionRefusedError, EOFError):
+        return False
+
+
+def report_state():
+    print(json.dumps({"slots": {str(version): image.suffix[1:]
+                               for version in SLOTS if (image := installed(version))},
+                      "running": vm_running()}))
 
 
 def start(args):
@@ -145,7 +198,7 @@ def start(args):
         CONTROL.unlink(missing_ok=True)
     image = installed(args.version)
     if not image:
-        raise ValueError(f"No image in slot {args.version}. Import an image in Termux.")
+        raise ValueError(f"No image in slot {args.version}. Import an image first.")
     if image.suffix == ".qcow2":
         validate_disk(image)
     emulator = shutil.which("qemu-system-x86_64")
@@ -193,6 +246,11 @@ def main():
     install.add_argument("version", type=int, choices=SLOTS)
     install.add_argument("source", type=Path)
     install.add_argument("--sha256")
+    receiver = commands.add_parser("import-stream")
+    receiver.add_argument("version", type=int, choices=SLOTS)
+    receiver.add_argument("port", type=int)
+    receiver.add_argument("token")
+    receiver.add_argument("size", type=int)
     remove = commands.add_parser("remove")
     remove.add_argument("version", type=int, choices=SLOTS)
     boot = commands.add_parser("start")
@@ -202,6 +260,7 @@ def main():
     boot.add_argument("password")
     commands.add_parser("stop")
     commands.add_parser("slots")
+    commands.add_parser("inspect")
     args = parser.parse_args()
     try:
         with lock():
@@ -213,6 +272,10 @@ def main():
                 stop()
             elif args.action == "import":
                 import_image(args)
+            elif args.action == "import-stream":
+                receive_image(args)
+            elif args.action == "inspect":
+                report_state()
             elif args.action == "remove":
                 try:
                     with Qmp():
@@ -222,6 +285,7 @@ def main():
                 image = installed(args.version)
                 if image:
                     image.unlink()
+                print(f"Removed the image from Android {args.version}.")
             else:
                 print("Installed Android slots: " + (", ".join(
                     str(version) for version in SLOTS if installed(version)) or "none"))

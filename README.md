@@ -1,63 +1,48 @@
 # NNWReplace
 
-Экспериментальный Android-лаунчер для запуска гостевых систем на самом телефоне. APK управляет **QEMU в Termux**, показывает экран гостя и передаёт нажатия. Android и HyperOS телефона продолжают работать как хост, а гостевая система загружается в виртуальный ПК. Root для этого не нужен.
+NNWReplace runs an Android guest on the phone through QEMU in Termux. It imports bootable x86-64 images, lets you choose a resource profile, and opens an interactive guest display. It runs with a locked bootloader and leaves the phone's system partitions untouched.
 
-[Скачать отладочный APK](releases/0.1.0/NNWReplace-debug.apk) · [SHA-256 APK](releases/0.1.0/SHA256SUMS)
+[Download the APK from GitHub Releases](https://github.com/sonjilox/NNWReplace/releases/latest)
 
-## Совместимость
+## Quick start
 
-- Целевые телефоны — Xiaomi 13, 14, 15 и 17 под Android 13–17. APK требует Android 13 или выше и обычный 64-битный Termux. Это целевая матрица. Проверка на физических Xiaomi ещё не проведена.
-- Гостевые слоты Android 13–17 принимают загрузочный `x86_64` ISO для BIOS или самостоятельный QCOW2-диск с установленной системой и BIOS-загрузчиком. Номер слота — ваша метка. Он не меняет Android внутри файла. Рецепт экспериментального live-образа есть для Android 13. Для 14–17 нужны собственные совместимые образы.
-- Образ для виртуального ПК отличается по целевому оборудованию от пакетов обновления Xiaomi. Для проверки драйверов модема, камеры, Adreno или процесса загрузки Xiaomi нужен отдельный стенд с соответствующим оборудованием. При заблокированном загрузчике загрузка системы телефона подчиняется правилам Verified Boot. [Android Open Source Project](https://source.android.com/docs/security/features/verifiedboot/device-state)
+1. Install the APK and open **NNWReplace**. If Termux is missing, tap **Get Termux** to open the official F-Droid listing and install it.
+2. Tap **Copy command and open Termux**. Wait for Termux to finish its first launch, then paste the command at the prompt and press Enter. It enables Termux's documented external command setting. Return to NNWReplace.
+3. Tap **Connect and install** and allow the requested Termux command permission. NNWReplace installs and checks the emulator packages automatically. If Android does not show a permission prompt, tap **Open app permissions** and enable the Termux command permission there. Allow that permission only for apps you trust. [Termux documentation](https://github.com/termux/termux-app/wiki/RUN_COMMAND-Intent)
+4. Select an Android slot and tap **Import image**. Pick an ISO or QCOW2 using the Android file picker. Keep NNWReplace open until the import finishes. If you need an image, the empty Android 13 slot has a **Get Android 13 sample** button. The upstream ISO is about 2.34 GB. The phone needs room for both the download and its imported copy.
+5. Pick a performance profile and tap **Start Android**. The guest display opens when QEMU starts. Booting a guest can take several minutes under software emulation. Use **Stop VM** to end the session.
 
-## Настройка телефона
+## Compatibility
 
-1. Установите [официальный Termux](https://f-droid.org/packages/com.termux/) и APK NNWReplace. Откройте Termux и выполните:
+- Host target: Xiaomi 13, 14, 15 and 17 with Android 13 or later and 64-bit Termux. These devices have yet to be tested in person.
+- Guest images: bootable BIOS x86-64 ISO files and standalone BIOS QCOW2 disks. Slots 13–17 are labels for your files. Only Android 13 has a linked sample.
+- Xiaomi OTA packages, fastboot bundles, and Xiaomi-specific drivers require their target hardware. This app emulates a PC. A locked phone's own boot process is governed by Verified Boot. [Android Open Source Project](https://source.android.com/docs/security/features/verifiedboot/device-state)
 
-   ```sh
-   pkg update
-   pkg install python qemu-system-x86-64-headless coreutils curl
-   termux-setup-storage
-   ```
+## Android 13 Live on Bliss OS
 
-2. В файле `~/.termux/termux.properties` задайте `allow-external-apps=true` и выполните `termux-reload-settings`. В настройках Android выдайте NNWReplace разрешение «Выполнять команды в Termux». Выдавайте это разрешение только приложениям, которым доверяете. [Документация Termux](https://github.com/termux/termux-app/wiki/RUN_COMMAND-Intent)
+The sample link opens the official [Bliss OS 16.9.7 FOSS x86-64 ISO from 2024-10-11](https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Generic/Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso/download). With that ISO, select **VM and other options → Vbox/VMWare - No HW Acceleration** in the guest boot menu. [Bliss OS graphics documentation](https://docs.blissos.org/knowledgebase/troubleshooting/graphics-troubleshooting/)
 
-3. Сохраните образ в папку «Загрузки» телефона. В Termux скачайте скрипт импорта и зарегистрируйте образ:
-
-   ```sh
-   curl -fL https://raw.githubusercontent.com/sonjilox/NNWReplace/main/guest/nnwreplace.py -o nnwreplace.py
-   python nnwreplace.py import 13 "$HOME/storage/downloads/NNWReplace-Android13.iso"
-   ```
-
-   Если у издателя образа опубликована контрольная сумма, передайте параметр `--sha256 ХЕШ`. Для замены образа сначала остановите ВМ и выполните `python nnwreplace.py remove 13`. Команда удалит импортированную копию из Termux.
-
-4. Откройте NNWReplace, выберите слот и нажмите **Запустить**. Экран появится после старта QEMU. Гостевой Android при программной эмуляции может загружаться несколько минут. **Выкл. ВМ** завершает сеанс. Если приложение потеряло связь, выполните `python nnwreplace.py stop` в Termux и запустите сеанс заново.
-
-## Android 13 Live на базе Bliss OS
-
-Возьмите [Bliss OS 16.9.7 FOSS x86-64 от 2024-10-11](https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Generic/Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso/download). На компьютере с Python 3.11 или новее запустите:
+To build the optional NNWReplace live ISO on a computer with Python 3.11 or later, run:
 
 ```sh
 python3 guest/build_bliss_live.py Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso NNWReplace-Android13.iso
 ```
 
-Скрипт проверяет SHA-256 оригинала и создаёт новый ISO с изменённым BIOS-меню. По умолчанию загружается live-режим с программной графикой. Второй пункт показывает диагностические сообщения ядра. Ядро и Android userspace взяты из Bliss OS. Сборка использует издание FOSS. Готового портированного Pixel Experience здесь нет. Понадобится около 5 ГБ места для исходного и выходного ISO на компьютере и ещё по одной копии во время импорта на телефоне.
+The script verifies the source SHA-256 and creates a new ISO. Its BIOS menu defaults to live boot with software graphics and includes a diagnostic entry. The kernel and Android userspace come from the FOSS Bliss OS release. The full guest boot still needs end-to-end verification.
 
-Оригинальный ISO тоже можно импортировать напрямую. В его меню для QEMU без аппаратного ускорения выберите **VM and other options → Vbox/VMWare - No HW Acceleration**. [Документация Bliss OS](https://docs.blissos.org/knowledgebase/troubleshooting/graphics-troubleshooting/)
+## Resources and recovery
 
-## Память, производительность и выход из зависания
+- **Balanced (50%)** is the default. The app also offers **Light (35%)**, **High (70%)**, and **Maximum (80%)**. The selected profile is an upper bound on guest memory. Available memory and the host reserve can lower the allocation. The guest can use at most 8 GiB. There is a 1.5 GiB minimum to start.
+- The profile also controls how many virtual CPUs are exposed, up to six. Android and QEMU determine actual host CPU usage. On ARM phones, TCG translates guest x86 instructions in software.
+- The guest has no network adapter. The VNC display listens on loopback and requires a per-session password. The ISO is read-only. QCOW2 writes go to a temporary overlay and are discarded when the session ends.
+- QEMU exits on guest reset or after 30 minutes. If the console drops, return to the lab to check the session. If HyperOS stopped Termux, reopen Termux and check the emulator setup.
 
-- По умолчанию выбран профиль **50%**. Доступны **35, 50, 70 и 80%**. Процент ОЗУ задаёт верхнюю границу. Приложение проверяет доступную память, оставляет запас для Android и ограничивает гостя максимумом в 8 ГиБ. Нижний порог для запуска — 1,5 ГиБ.
-- Профиль также выбирает число виртуальных процессоров по доле доступных ядер с потолком 6 vCPU. Это количество виртуальных ядер, а загрузку реальных ядер определяют QEMU и планировщик Android. TCG переводит инструкции x86 на ARM программно.
-- Сетевых устройств у гостя нет. Экран доступен приложению по loopback с паролем на сеанс. ISO подключается для чтения. Записи гостя в QCOW2 уходят во временный слой, который отбрасывается после завершения. Максимальная длительность сеанса — 30 минут. При перезагрузке гостя QEMU завершает процесс.
-- При падении или зависании ВМ используйте **Выкл. ВМ**. Если HyperOS завершила Termux, откройте его снова перед следующим запуском. Путь запуска не обращается к разделам телефона.
+## Build
 
-## Сборка APK
-
-Нужны Linux, JDK 17+, Android SDK Platform 35 и Build Tools 35.0.0. Установите компоненты SDK, задайте `ANDROID_HOME` и выполните:
+On Linux, install JDK 17+, Python 3, Android SDK Platform 35 and Build Tools 35.0.0. Set `ANDROID_HOME` and run:
 
 ```sh
 ./scripts/build-apk.sh
 ```
 
-APK с локальной отладочной подписью появится в `build/NNWReplace-debug.apk`. Сохраните свой ключ `build/debug.keystore`, если хотите устанавливать обновления поверх этой локальной сборки. Для сборки с собственным существующим отладочным ключом можно указать `NNW_DEBUG_KEYSTORE`.
+The script outputs `build/NNWReplace-debug.apk`. Keep the generated `build/debug.keystore` to install subsequent local builds over the same installation. Set `NNW_DEBUG_KEYSTORE` to use an existing debug key.

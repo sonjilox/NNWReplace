@@ -49,7 +49,7 @@ final class VmConsole extends View {
         super(context);
         this.password = password;
         this.status = status;
-        setContentDescription("Интерактивный экран гостевой системы");
+        setContentDescription("Interactive guest display");
         setFocusable(true);
     }
 
@@ -92,12 +92,12 @@ final class VmConsole extends View {
             connection.setSoTimeout(0);
             output = wire;
             connected = true;
-            notifyStatus("Нажимайте и перетаскивайте по экрану ВМ.");
+            notifyStatus("Tap or drag to interact with the guest.");
             requestFrame(false);
             while (!closed) readMessage(input);
         } catch (IOException | GeneralSecurityException | RuntimeException error) {
-            notifyStatus(connected ? "Сеанс ВМ завершён или связь прервана." :
-                    "Экран недоступен. Проверьте, что ВМ запущена.");
+            notifyStatus(connected ? "Guest display disconnected." :
+                    "Display unavailable. Return to the lab to check the session.");
         } finally {
             output = null;
         }

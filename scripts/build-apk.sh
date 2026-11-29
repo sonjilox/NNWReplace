@@ -16,7 +16,7 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "$work/classes" "$work/dex" "$work/assets"
-cp guest/nnwreplace.py "$work/assets/"
+cp guest/nnwreplace.py guest/setup.sh "$work/assets/"
 "$tools/aapt2" compile --dir app/res -o "$work/res.zip"
 "$tools/aapt2" link -I "$platform" --manifest app/AndroidManifest.xml \
     -A "$work/assets" -o "$work/resources.apk" "$work/res.zip"
