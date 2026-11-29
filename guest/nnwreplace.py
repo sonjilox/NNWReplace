@@ -15,6 +15,8 @@ import struct
 import subprocess
 import tempfile
 import time
+from urllib.parse import urlparse
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 ROOT = Path.home() / ".nnwreplace"
 CONTROL = ROOT / "qmp"
@@ -198,6 +200,55 @@ def receive_image(args):
             save_image(args.version, blocks(stream), digest, size, boot_profile)
 
 
+def check_sample_url(url):
+    location = urlparse(url)
+    host = location.hostname or ""
+    if location.scheme != "https" or location.username is not None or not (
+            host == "downloads.sourceforge.net" or host.endswith(".dl.sourceforge.net")):
+        raise ValueError("The sample download must use a SourceForge HTTPS mirror.")
+
+
+class SampleRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, message, headers, new_url):
+        check_sample_url(new_url)
+        return super().redirect_request(request, response, code, message, headers, new_url)
+
+
+def fetch_sample():
+    if installed(13):
+        print("Using the image already in Android slot 13.")
+        return
+    if vm_running():
+        raise ValueError("Stop the running VM before downloading a sample.")
+    path = Path(__file__).parent
+    manifest = json.loads((path / "bliss-live.json").read_text())
+    expected_size = manifest["size"]
+    check_sample_url(manifest["url"])
+    if shutil.disk_usage(ROOT).free < expected_size + 512 * 1024**2:
+        raise ValueError("Free up at least 2.88 GB for the Android 13 sample.")
+    profile = (path / "bliss-live.cfg").read_bytes()
+
+    def download():
+        print("Downloading the Android 13 sample (2.34 GB)…", flush=True)
+        request = Request(manifest["url"], headers={"Accept-Encoding": "identity"})
+        with build_opener(SampleRedirectHandler()).open(request, timeout=30) as response:
+            length = response.headers.get("Content-Length")
+            if length is not None and int(length) != expected_size:
+                raise ValueError("The sample mirror returned an unexpected file size.")
+            downloaded = reported = 0
+            while block := response.read(256 * 1024):
+                downloaded += len(block)
+                if downloaded - reported >= 32 * 1024**2:
+                    print(f"Downloaded {downloaded / 1e9:.2f} of {expected_size / 1e9:.2f} GB",
+                          flush=True)
+                    reported = downloaded
+                yield block
+        print("Verifying SHA-256…", flush=True)
+
+    save_image(13, download(), manifest["sha256"], expected_size,
+               (manifest["configOffset"], manifest["configSize"], profile))
+
+
 def vm_running():
     try:
         with Qmp():
@@ -308,6 +359,7 @@ def main():
     commands.add_parser("slots")
     commands.add_parser("inspect")
     commands.add_parser("diagnostics")
+    commands.add_parser("sample")
     args = parser.parse_args()
     try:
         with lock():
@@ -325,6 +377,8 @@ def main():
                 report_state()
             elif args.action == "diagnostics":
                 report_diagnostics()
+            elif args.action == "sample":
+                fetch_sample()
             elif args.action == "remove":
                 try:
                     with Qmp():

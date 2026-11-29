@@ -13,6 +13,12 @@ NNWReplace runs an Android guest on the phone through QEMU in Termux. It imports
 5. Pick a performance profile and tap **Boot Android**. The console shows when QEMU starts and when the first frame arrives. Once the Android home screen is usable, tap **Mark Android ready** and confirm. Boot can take several minutes under software emulation.
 6. If the display fails, use **Retry display** or **Boot diagnostics**. **Copy diagnostics** copies the display error, QEMU status, and recent QEMU host log to the clipboard. Use **Stop VM** to end the session.
 
+## Manual Termux mode
+
+If Android does not offer **Run commands in Termux environment**, select **Manual Termux mode → Copy start command** on NNWReplace's connection screen. Choose the Android 13 sample or an existing slot and tap **Copy and open Termux**. Paste the command into the Termux terminal and press Enter. If slot 13 is empty, the sample option downloads the 2.34 GB image and checks its SHA-256.
+
+When Termux prints **VM started**, return to NNWReplace and select **Manual Termux mode → Open guest display**. To stop, tap **Copy stop** in the console, then paste and run the command in Termux. In this mode the user runs commands in Termux and NNWReplace connects to the password-protected display on the same phone.
+
 ## Compatibility
 
 - Host target: Xiaomi 13, 14, 15 and 17 with Android 13 or later and 64-bit Termux. These devices have yet to be tested in person.

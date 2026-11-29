@@ -45,6 +45,9 @@ public final class MainActivity extends Activity {
     private static final String RUN_PERMISSION = TERMUX + ".permission.RUN_COMMAND";
     private static final String PREFIX = "/data/data/com.termux/files/usr/bin/";
     private static final String HELP = "https://github.com/sonjilox/NNWReplace#quick-start";
+    private static final String CLI_PATH = "$HOME/.nnwreplace/v0.5.0";
+    private static final String CLI_BASE = "https://raw.githubusercontent.com/sonjilox/"
+            + "NNWReplace/v0.5.0/guest/";
     private static final String CONNECT_COMMAND = "mkdir -p ~/.termux && "
             + "touch ~/.termux/termux.properties && "
             + "sed -i '/^[[:space:]]*allow-external-apps[[:space:]]*=/d' "
@@ -81,6 +84,7 @@ public final class MainActivity extends Activity {
     private String transferError = "";
     private String displayError = "";
     private boolean displayConnected;
+    private boolean manualConsole;
     private boolean displayTimedOut;
     private boolean diagnosticsRequested;
     private TextView displayStage;
@@ -416,6 +420,7 @@ public final class MainActivity extends Activity {
             if (!granted()) {
                 button(content, "Open app permissions", false, !busy, this::openPermissions);
             }
+            button(content, "Manual Termux mode", false, !busy, this::showManualMode);
         } else {
             label(content, "Install it from F-Droid, open it once, then return here.", 15, MUTED, false);
             button(content, "Get Termux", true, true,
@@ -643,7 +648,8 @@ public final class MainActivity extends Activity {
         if (granted()) {
             root.post(this::install);
         } else {
-            showStatus("Enable the Termux command permission under App permissions.", ERROR);
+            showStatus("Termux access was not granted. If Android does not show it in "
+                    + "App permissions, use Manual Termux mode.", ERROR);
         }
     }
 
@@ -653,10 +659,81 @@ public final class MainActivity extends Activity {
     }
 
     private void copyAndOpen() {
+        copyIntoTermux("NNWReplace connection", CONNECT_COMMAND);
+    }
+
+    private void copyIntoTermux(String label, String command) {
         var clipboard = getSystemService(ClipboardManager.class);
-        clipboard.setPrimaryClip(ClipData.newPlainText("NNWReplace connection", CONNECT_COMMAND));
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, command));
         Intent terminal = getPackageManager().getLaunchIntentForPackage(TERMUX);
         if (terminal != null) startActivity(terminal);
+        else showStatus("Install Termux before using the terminal command.", ERROR);
+    }
+
+    private void showManualMode() {
+        boolean hasKey = state.contains("manualPassword");
+        String[] options = hasKey
+                ? new String[]{"Open guest display", "Copy start command", "Copy stop command"}
+                : new String[]{"Copy start command"};
+        new AlertDialog.Builder(this).setTitle("Manual Termux mode")
+                .setItems(options, (dialog, choice) -> {
+                    if (!hasKey || choice == 1) chooseManualImage();
+                    else if (choice == 0) openManualConsole();
+                    else copyManualStop();
+                })
+                .setNegativeButton("Close", null).show();
+    }
+
+    private void chooseManualImage() {
+        new AlertDialog.Builder(this).setTitle("Start in Termux")
+                .setItems(new String[]{"Android 13 sample (2.34 GB)", "An image already imported"},
+                        (dialog, choice) -> {
+                            if (choice == 0) copyManualStart(13, true);
+                            else new AlertDialog.Builder(this).setTitle("Choose the imported slot")
+                                    .setItems(new String[]{"Android 13", "Android 14", "Android 15",
+                                            "Android 16", "Android 17"},
+                                            (picker, slot) -> copyManualStart(13 + slot, false))
+                                    .show();
+                        }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void copyManualStart(int slot, boolean sample) {
+        int[] limits = resourceLimits();
+        if (getSystemService(PowerManager.class).getCurrentThermalStatus()
+                >= PowerManager.THERMAL_STATUS_SEVERE || limits[0] < 1536) {
+            showStatus("Free up memory or let the phone cool down before starting a guest.", ERROR);
+            return;
+        }
+        String password = String.format(Locale.ROOT, "%08x", new SecureRandom().nextInt());
+        String command = "pkg install -y python qemu-system-x86-64-headless coreutils curl"
+                + " && mkdir -p \"" + CLI_PATH + "\"";
+        for (String file : new String[]{"nnwreplace.py", "bliss-live.json", "bliss-live.cfg"}) {
+            command += " && curl -fLsS --proto '=https' --proto-redir '=https' "
+                    + CLI_BASE + file + " -o \"" + CLI_PATH + "/" + file + "\"";
+        }
+        String cli = "python \"" + CLI_PATH + "/nnwreplace.py\" ";
+        command += (sample ? " && " + cli + "sample" : "") + " && " + cli + "start "
+                + slot + " " + limits[0] + " " + limits[1] + " " + password;
+        String startCommand = command;
+        new AlertDialog.Builder(this).setTitle("Run the start command")
+                .setMessage("Paste the copied command into Termux and press Enter. "
+                        + (sample ? "If slot 13 is empty, the sample needs 2.88 GB free. " : "")
+                        + "Wait for VM started. Return here and choose Open guest display.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Copy and open Termux", (dialog, which) -> {
+                    state.edit().putString("manualPassword", password)
+                            .remove("manualAndroidReady").apply();
+                    copyIntoTermux("NNWReplace manual start", startCommand);
+                }).show();
+    }
+
+    private void copyManualStop() {
+        copyIntoTermux("NNWReplace manual stop",
+                "python \"" + CLI_PATH + "/nnwreplace.py\" stop");
+    }
+
+    private void openManualConsole() {
+        openConsole(state.getString("manualPassword", ""), true);
     }
 
     private void openLink(String url) {
@@ -876,9 +953,12 @@ public final class MainActivity extends Activity {
     }
 
     private void openConsole() {
-        if (console != null) return;
-        String password = state.getString("password", "");
-        if (password.isEmpty()) return;
+        openConsole(state.getString("password", ""), false);
+    }
+
+    private void openConsole(String password, boolean manual) {
+        if (console != null || password.isEmpty()) return;
+        manualConsole = manual;
         dashboard = null;
         layout();
         root.setPadding(dp(12), dp(12), dp(12), dp(12));
@@ -890,7 +970,7 @@ public final class MainActivity extends Activity {
             return insets;
         });
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        showHeader(root, "QEMU STARTED", true);
+        showHeader(root, manual ? "MANUAL CONSOLE" : "QEMU STARTED", !manual);
         space(root, 6);
         displayStage = caption(root, "CONNECTING DISPLAY", AMBER);
         space(root, 8);
@@ -907,14 +987,18 @@ public final class MainActivity extends Activity {
         button(controls, "Lab", false, true, this::leaveConsole);
         button(controls, "Back", false, true, () -> console.key(0xff1b));
         button(controls, "Type", false, true, this::typeInGuest);
-        button(controls, "Stop VM", true, true, () -> run("stop", 20000));
+        if (manual) {
+            button(controls, "Copy stop", true, true, this::copyManualStop);
+        } else {
+            button(controls, "Stop VM", true, true, () -> run("stop", 20000));
+        }
         var bootActions = row(root);
         markReady = button(bootActions, "Mark Android ready", false, true, this::confirmGuestReady);
         markReady.setVisibility(View.GONE);
         retryDisplay = button(bootActions, "Retry display", false, true, () -> {
             if (console != null) console.close();
             console = null;
-            openConsole();
+            openConsole(password, manual);
         });
         retryDisplay.setVisibility(View.GONE);
         button(bootActions, "Boot diagnostics", false, true, this::showDiagnostics);
@@ -923,9 +1007,13 @@ public final class MainActivity extends Activity {
         console.connect();
     }
 
+    private String readyKey() {
+        return manualConsole ? "manualAndroidReady" : "androidReady";
+    }
+
     private void onDisplayFrame() {
         displayConnected = true;
-        if (state.getBoolean("androidReady", false)) {
+        if (state.getBoolean(readyKey(), false)) {
             displayStage.setText("ANDROID READY · CONFIRMED");
             displayStage.setTextColor(READY);
             showStatus("", MUTED);
@@ -937,7 +1025,7 @@ public final class MainActivity extends Activity {
             VmConsole current = console;
             root.postDelayed(() -> {
                 if (console == current && displayConnected
-                        && !state.getBoolean("androidReady", false)
+                        && !state.getBoolean(readyKey(), false)
                         && !(pending() && "stop".equals(state.getString("action", "")))) {
                     displayTimedOut = true;
                     showStatus("Android has not been confirmed yet. Watch the display or open Boot diagnostics.",
@@ -954,7 +1042,7 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("Keep waiting", null)
                 .setPositiveButton("Confirm", (dialog, which) -> {
                     if (!displayConnected) return;
-                    state.edit().putBoolean("androidReady", true).apply();
+                    state.edit().putBoolean(readyKey(), true).apply();
                     markReady.setVisibility(View.GONE);
                     displayStage.setText("ANDROID READY · CONFIRMED");
                     showStatus("", MUTED);
@@ -970,10 +1058,20 @@ public final class MainActivity extends Activity {
         displayStage.setText("DISPLAY UNAVAILABLE");
         displayStage.setTextColor(ERROR);
         showStatus(reason, ERROR);
-        if (resumed && !pending()) run("diagnostics", 20000);
+        if (!manualConsole && resumed && !pending()) run("diagnostics", 20000);
     }
 
     private void showDiagnostics() {
+        if (console != null && manualConsole) {
+            new AlertDialog.Builder(this).setTitle("Boot diagnostics")
+                    .setMessage((displayError.isEmpty() ? "" : displayError + "\n\n")
+                            + "Paste the copied command into Termux to see the QEMU host log.")
+                    .setNegativeButton("Close", null)
+                    .setPositiveButton("Copy log command", (dialog, which) -> copyIntoTermux(
+                            "NNWReplace manual diagnostics", "tail -n 30 ~/.nnwreplace/qemu.log"))
+                    .show();
+            return;
+        }
         if (pending() && "diagnostics".equals(state.getString("action", ""))) {
             diagnosticsRequested = true;
             return;
@@ -1001,7 +1099,7 @@ public final class MainActivity extends Activity {
             String guestStatus = displayConnected ? "Display connected." : displayError;
             String startError = state.getString("startError", "");
             String report = (guestStatus.isEmpty() ? "" : guestStatus + "\n")
-                    + (displayTimedOut && !state.getBoolean("androidReady", false)
+                    + (displayTimedOut && !state.getBoolean(readyKey(), false)
                             ? "Android boot has not been confirmed.\n" : "")
                     + (startError.isEmpty() ? "" : startError + "\n")
                     + (ok ? "QEMU: " + vm + "\nLocal display: " + vnc + "\n\n"
