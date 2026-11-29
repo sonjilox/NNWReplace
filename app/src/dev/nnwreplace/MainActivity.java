@@ -247,7 +247,6 @@ public final class MainActivity extends Activity {
 
     private LinearLayout row(LinearLayout parent) {
         var controls = new LinearLayout(this);
-        controls.setGravity(Gravity.CENTER_VERTICAL);
         parent.addView(controls, new LinearLayout.LayoutParams(-1, -2));
         return controls;
     }
@@ -333,6 +332,7 @@ public final class MainActivity extends Activity {
 
     private void showHeader(LinearLayout content, String stateLabel, boolean active) {
         var top = row(content);
+        top.setGravity(Gravity.CENTER_VERTICAL);
         var brand = weightedColumn(top);
         var identity = label(brand, "NNWReplace", 25, TEXT, true);
         identity.setLetterSpacing(-.01f);
@@ -367,6 +367,7 @@ public final class MainActivity extends Activity {
         boolean installed = termuxInstalled();
         var front = faceplate(content);
         var intro = row(front);
+        intro.setGravity(Gravity.CENTER_VERTICAL);
         var wording = weightedColumn(intro);
         caption(wording, installed ? "STEP 2 / 2" : "STEP 1 / 2", PHONE_LABEL);
         label(wording, installed ? "Connect\nTermux" : "Install\nTermux", headingSize(), INK, true);
@@ -403,6 +404,7 @@ public final class MainActivity extends Activity {
         boolean hasImage = !format.isEmpty();
         var front = faceplate(content);
         var info = row(front);
+        info.setGravity(Gravity.CENTER_VERTICAL);
         var wording = weightedColumn(info);
         caption(wording, "GUEST SLOT", PHONE_LABEL);
         var heading = label(wording, "Android " + slot, headingSize(), INK, true);
@@ -477,7 +479,7 @@ public final class MainActivity extends Activity {
                            boolean filled, boolean enabled, boolean light, Runnable action) {
         var key = new Button(this);
         key.setAllCaps(false);
-        key.setText(filled ? title + "\n●" : title);
+        key.setText(light ? title + "\n" + (filled ? "●" : "\u00a0") : title);
         key.setTypeface(MONO);
         key.setTextSize(14);
         key.setTextColor(active ? light ? TEXT : INK : light ? INK : TEXT);
@@ -549,6 +551,9 @@ public final class MainActivity extends Activity {
         }
 
         String message = state.getString("result", "");
+        if (message.equals("QEMU is ready.") && ready()) {
+            message = "";
+        }
         if (message.contains("allow-external-apps")) {
             message = "Run the connection command in Termux, then tap Connect and install again.";
         }
