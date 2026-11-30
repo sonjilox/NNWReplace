@@ -23,6 +23,10 @@ import java.security.GeneralSecurityException;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import javax.crypto.Cipher;
 import javax.crypto.spec.SecretKeySpec;
@@ -34,6 +38,8 @@ final class VmConsole extends View {
     private static final int DESKTOP_SIZE = -223;
     private static final int ROW_BATCH = 16;
     private static final int FRAME_INTERVAL_MS = 67;
+    private static final int INPUT_QUEUE_CAPACITY = 512;
+    private static final int INPUT_MOVE_LIMIT = INPUT_QUEUE_CAPACITY / 2;
 
     private final String password;
     private final Runnable onFrame;
@@ -41,6 +47,9 @@ final class VmConsole extends View {
     private final Consumer<String> onFailure;
     private final Object frameLock = new Object();
     private final Object sendLock = new Object();
+    private final ThreadPoolExecutor inputWriter = new ThreadPoolExecutor(1, 1, 0,
+            TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(INPUT_QUEUE_CAPACITY),
+            task -> new Thread(task, "local-vnc-input"));
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final RectF bounds = new RectF();
     private final Map<Integer, Integer> pressed = new HashMap<>();
@@ -73,6 +82,7 @@ final class VmConsole extends View {
 
     void close() {
         closed = true;
+        inputWriter.shutdownNow();
         disconnect();
         synchronized (frameLock) {
             bitmap = null;
@@ -340,7 +350,7 @@ final class VmConsole extends View {
                         (int) ((event.getY(index) - bounds.top) / bounds.height() * height)));
             }
             send(new byte[]{5, (byte) (released ? 0 : 1), (byte) (x >>> 8), (byte) x,
-                    (byte) (y >>> 8), (byte) y});
+                    (byte) (y >>> 8), (byte) y}, action == MotionEvent.ACTION_MOVE);
         }
         if (released) pointerId = -1;
         if (action == MotionEvent.ACTION_UP) performClick();
@@ -364,16 +374,31 @@ final class VmConsole extends View {
 
     private void sendKey(int symbol, boolean down) {
         send(new byte[]{4, (byte) (down ? 1 : 0), 0, 0, (byte) (symbol >>> 24),
-                (byte) (symbol >>> 16), (byte) (symbol >>> 8), (byte) symbol});
+                (byte) (symbol >>> 16), (byte) (symbol >>> 8), (byte) symbol}, false);
     }
 
-    private void send(byte[] event) {
-        synchronized (sendLock) {
+    private void send(byte[] event, boolean pointerMove) {
+        DataOutputStream wire = output;
+        if (closed || wire == null) return;
+        // Leave room for releases and keyboard events when pointer updates back up.
+        if (pointerMove && inputWriter.getQueue().size() >= INPUT_MOVE_LIMIT) return;
+        try {
+            inputWriter.execute(() -> writeInput(wire, event));
+        } catch (RejectedExecutionException error) {
+            // A stalled connection cannot safely skip key or button transitions.
+            if (!closed && wire == output) disconnect();
+        }
+    }
+
+    private void writeInput(DataOutputStream wire, byte[] event) {
+        try {
+            synchronized (sendLock) {
+                if (!closed && wire == output) wire.write(event);
+            }
+        } catch (IOException error) {
             try {
-                DataOutputStream wire = output;
-                if (wire != null) wire.write(event);
-            } catch (IOException error) {
-                disconnect();
+                wire.close();
+            } catch (IOException ignored) {
             }
         }
     }
