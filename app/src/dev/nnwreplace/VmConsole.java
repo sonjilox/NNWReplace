@@ -35,6 +35,7 @@ final class VmConsole extends View {
 
     private final String password;
     private final Runnable onFrame;
+    private final Consumer<String> onStage;
     private final Consumer<String> onFailure;
     private final Object frameLock = new Object();
     private final Object sendLock = new Object();
@@ -50,10 +51,12 @@ final class VmConsole extends View {
     private int pointerId = -1;
     private boolean frameReceived;
 
-    VmConsole(Context context, String password, Runnable onFrame, Consumer<String> onFailure) {
+    VmConsole(Context context, String password, Runnable onFrame, Consumer<String> onStage,
+              Consumer<String> onFailure) {
         super(context);
         this.password = password;
         this.onFrame = onFrame;
+        this.onStage = onStage;
         this.onFailure = onFailure;
         setContentDescription("Interactive guest display");
         setFocusable(true);
@@ -78,58 +81,87 @@ final class VmConsole extends View {
         }
     }
 
-    private void readConsole() {
-        boolean authenticated = false;
-        try (Socket connection = new Socket()) {
-            socket = connection;
-            if (closed) return;
-            connection.connect(new InetSocketAddress("127.0.0.1", PORT), 2500);
-            connection.setTcpNoDelay(true);
-            connection.setSoTimeout(5000);
-            var input = new DataInputStream(new BufferedInputStream(connection.getInputStream()));
-            var wire = new DataOutputStream(connection.getOutputStream());
-            handshake(input, wire);
-            authenticated = true;
-            connection.setSoTimeout(12000);
-            output = wire;
-            requestFrame(false);
-            while (!closed) {
-                boolean hasPixels = readMessage(input);
-                if (hasPixels && !frameReceived) {
-                    frameReceived = true;
-                    connection.setSoTimeout(0);
-                    post(() -> {
-                        if (!closed) onFrame.run();
-                    });
-                }
-            }
-        } catch (IOException | GeneralSecurityException | RuntimeException error) {
-            String reason;
-            if (error instanceof ConnectException) {
-                reason = "QEMU's local display port refused the connection.";
-            } else if (error instanceof SocketTimeoutException) {
-                reason = authenticated ? "QEMU did not send a display frame within 12 seconds."
-                        : "The display did not finish connecting.";
-            } else if (error instanceof EOFException || frameReceived) {
-                reason = "The guest display connection closed.";
-            } else {
-                reason = "Could not open the guest display"
-                        + (error.getMessage() == null ? "." : ": " + error.getMessage());
-            }
-            post(() -> {
-                if (!closed) onFailure.accept(reason);
-            });
-        } finally {
-            output = null;
-        }
+    private void stage(String message) {
+        post(() -> {
+            if (!closed) onStage.accept(message);
+        });
     }
 
-    private void handshake(DataInputStream input, DataOutputStream wire)
-            throws IOException, GeneralSecurityException {
+    private void readConsole() {
+        String reason = "";
+        for (int attempt = 1; attempt <= 2 && !closed; attempt++) {
+            String phase = "The local display port";
+            boolean retryable = false;
+            try (Socket connection = new Socket()) {
+                socket = connection;
+                if (closed) return;
+                stage(attempt == 1 ? "Connecting to the local display…"
+                        : "Trying the local display again…");
+                connection.connect(new InetSocketAddress("127.0.0.1", PORT), 3000);
+                connection.setTcpNoDelay(true);
+                connection.setSoTimeout(15000);
+                var input = new DataInputStream(new BufferedInputStream(connection.getInputStream()));
+                var wire = new DataOutputStream(connection.getOutputStream());
+                phase = "QEMU's display greeting";
+                stage("Local port connected. Waiting for QEMU to respond…");
+                readBanner(input, wire);
+                phase = "VNC authentication or display setup";
+                handshake(input, wire);
+                phase = "The first display frame";
+                stage("Display authenticated. Waiting for the first frame…");
+                connection.setSoTimeout(25000);
+                output = wire;
+                requestFrame(false);
+                while (!closed) {
+                    boolean hasPixels = readMessage(input);
+                    if (hasPixels && !frameReceived) {
+                        frameReceived = true;
+                        connection.setSoTimeout(0);
+                        post(() -> {
+                            if (!closed) onFrame.run();
+                        });
+                    }
+                }
+                return;
+            } catch (IOException | GeneralSecurityException | RuntimeException error) {
+                retryable = !frameReceived && (error instanceof ConnectException
+                        || error instanceof SocketTimeoutException || error instanceof EOFException);
+                if (error instanceof ConnectException) {
+                    reason = "QEMU's local display port refused the connection.";
+                } else if (error instanceof SocketTimeoutException) {
+                    reason = phase + " timed out.";
+                } else if (frameReceived) {
+                    reason = "The guest display connection closed.";
+                } else if (error instanceof EOFException) {
+                    reason = "QEMU closed the connection during " + phase.toLowerCase(
+                            java.util.Locale.ROOT) + ".";
+                } else {
+                    reason = "Could not open the guest display"
+                            + (error.getMessage() == null ? "." : ": " + error.getMessage());
+                }
+            } finally {
+                output = null;
+                socket = null;
+            }
+            if (closed || !retryable || attempt == 2) break;
+            stage(reason + " Retrying…");
+            android.os.SystemClock.sleep(1500);
+        }
+        String failure = reason;
+        post(() -> {
+            if (!closed) onFailure.accept(failure);
+        });
+    }
+
+    private void readBanner(DataInputStream input, DataOutputStream wire) throws IOException {
         byte[] banner = new byte[12];
         input.readFully(banner);
         if (!Arrays.equals(banner, RFB_VERSION)) throw new IOException("Unsupported RFB version");
         wire.write(RFB_VERSION);
+    }
+
+    private void handshake(DataInputStream input, DataOutputStream wire)
+            throws IOException, GeneralSecurityException {
         int types = input.readUnsignedByte();
         boolean authenticated = false;
         for (int i = 0; i < types; i++) authenticated |= input.readUnsignedByte() == 2;

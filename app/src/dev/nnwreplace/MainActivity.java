@@ -45,9 +45,10 @@ public final class MainActivity extends Activity {
     private static final String RUN_PERMISSION = TERMUX + ".permission.RUN_COMMAND";
     private static final String PREFIX = "/data/data/com.termux/files/usr/bin/";
     private static final String HELP = "https://github.com/sonjilox/NNWReplace#quick-start";
-    private static final String CLI_PATH = "$HOME/.nnwreplace/v0.5.0";
+    private static final String CLI_PATH = "$HOME/.nnwreplace/v0.5.1";
+    private static final String LEGACY_CLI_PATH = "$HOME/.nnwreplace/v0.5.0";
     private static final String CLI_BASE = "https://raw.githubusercontent.com/sonjilox/"
-            + "NNWReplace/v0.5.0/guest/";
+            + "NNWReplace/v0.5.1/guest/";
     private static final String CONNECT_COMMAND = "mkdir -p ~/.termux && "
             + "touch ~/.termux/termux.properties && "
             + "sed -i '/^[[:space:]]*allow-external-apps[[:space:]]*=/d' "
@@ -665,6 +666,10 @@ public final class MainActivity extends Activity {
     private void copyIntoTermux(String label, String command) {
         var clipboard = getSystemService(ClipboardManager.class);
         clipboard.setPrimaryClip(ClipData.newPlainText(label, command));
+        openTermux();
+    }
+
+    private void openTermux() {
         Intent terminal = getPackageManager().getLaunchIntentForPackage(TERMUX);
         if (terminal != null) startActivity(terminal);
         else showStatus("Install Termux before using the terminal command.", ERROR);
@@ -673,7 +678,7 @@ public final class MainActivity extends Activity {
     private void showManualMode() {
         boolean hasKey = state.contains("manualPassword");
         String[] options = hasKey
-                ? new String[]{"Open guest display", "Copy start command", "Copy stop command"}
+                ? new String[]{"Open guest display", "Copy start command", "Stop in Termux"}
                 : new String[]{"Copy start command"};
         new AlertDialog.Builder(this).setTitle("Manual Termux mode")
                 .setItems(options, (dialog, choice) -> {
@@ -713,7 +718,7 @@ public final class MainActivity extends Activity {
         }
         String cli = "python \"" + CLI_PATH + "/nnwreplace.py\" ";
         command += (sample ? " && " + cli + "sample" : "") + " && " + cli + "start "
-                + slot + " " + limits[0] + " " + limits[1] + " " + password;
+                + slot + " " + limits[0] + " " + limits[1] + " " + password + " --watch";
         String startCommand = command;
         new AlertDialog.Builder(this).setTitle("Run the start command")
                 .setMessage("Paste the copied command into Termux and press Enter. "
@@ -727,9 +732,21 @@ public final class MainActivity extends Activity {
                 }).show();
     }
 
+    private String manualCommand(String arguments, String legacyArguments) {
+        String current = "\"" + CLI_PATH + "/nnwreplace.py\"";
+        return "if [ -f " + current + " ]; then python " + current + " " + arguments
+                + "; else python \"" + LEGACY_CLI_PATH + "/nnwreplace.py\" "
+                + legacyArguments + "; fi";
+    }
+
     private void copyManualStop() {
-        copyIntoTermux("NNWReplace manual stop",
-                "python \"" + CLI_PATH + "/nnwreplace.py\" stop");
+        new AlertDialog.Builder(this).setTitle("Stop in Termux")
+                .setMessage("Press Ctrl+C in the Termux session running the VM. "
+                        + "You can also paste the stop command into a new Termux session.")
+                .setNegativeButton("Close", null)
+                .setNeutralButton("Open Termux", (dialog, which) -> openTermux())
+                .setPositiveButton("Copy stop command", (dialog, which) -> copyIntoTermux(
+                        "NNWReplace manual stop", manualCommand("stop", "stop"))).show();
     }
 
     private void openManualConsole() {
@@ -977,7 +994,8 @@ public final class MainActivity extends Activity {
         displayConnected = false;
         displayTimedOut = false;
         displayError = "";
-        console = new VmConsole(this, password, this::onDisplayFrame, this::onDisplayError);
+        console = new VmConsole(this, password, this::onDisplayFrame, this::onDisplayStage,
+                this::onDisplayError);
         var screen = new android.widget.FrameLayout(this);
         screen.setPadding(dp(2), dp(2), dp(2), dp(2));
         screen.setBackground(shape(STROKE, 8));
@@ -988,7 +1006,7 @@ public final class MainActivity extends Activity {
         button(controls, "Back", false, true, () -> console.key(0xff1b));
         button(controls, "Type", false, true, this::typeInGuest);
         if (manual) {
-            button(controls, "Copy stop", true, true, this::copyManualStop);
+            button(controls, "Stop VM", true, true, this::copyManualStop);
         } else {
             button(controls, "Stop VM", true, true, () -> run("stop", 20000));
         }
@@ -1049,6 +1067,12 @@ public final class MainActivity extends Activity {
                 }).show();
     }
 
+    private void onDisplayStage(String message) {
+        if (!(pending() && "stop".equals(state.getString("action", "")))) {
+            showStatus(message, MUTED);
+        }
+    }
+
     private void onDisplayError(String reason) {
         displayConnected = false;
         displayError = reason;
@@ -1065,10 +1089,12 @@ public final class MainActivity extends Activity {
         if (console != null && manualConsole) {
             new AlertDialog.Builder(this).setTitle("Boot diagnostics")
                     .setMessage((displayError.isEmpty() ? "" : displayError + "\n\n")
-                            + "Paste the copied command into Termux to see the QEMU host log.")
+                            + "Open a new Termux session and paste the copied command to see the VM state, "
+                            + "local display response, and recent log.")
                     .setNegativeButton("Close", null)
-                    .setPositiveButton("Copy log command", (dialog, which) -> copyIntoTermux(
-                            "NNWReplace manual diagnostics", "tail -n 30 ~/.nnwreplace/qemu.log"))
+                    .setPositiveButton("Copy diagnostics command", (dialog, which) -> copyIntoTermux(
+                            "NNWReplace manual diagnostics",
+                            manualCommand("diagnostics --probe", "diagnostics")))
                     .show();
             return;
         }

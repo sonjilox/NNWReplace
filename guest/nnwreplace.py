@@ -263,7 +263,7 @@ def report_state():
                       "running": vm_running()}))
 
 
-def report_diagnostics():
+def report_diagnostics(probe=False):
     try:
         with Qmp() as qmp:
             vm = qmp.command("query-status").get("status", "unknown")
@@ -278,7 +278,19 @@ def report_diagnostics():
             tail = log.read().decode(errors="replace").strip()
     except OSError:
         tail = ""
-    print(json.dumps({"vm": vm, "display": vnc, "log": tail}))
+    report = {"vm": vm, "display": vnc, "log": tail}
+    if probe:
+        try:
+            with socket.create_connection(("127.0.0.1", VNC_PORT), timeout=3) as connection:
+                with connection.makefile("rb") as stream:
+                    greeting = stream.read(12)
+            report["greeting"] = ("RFB 003.008" if greeting == b"RFB 003.008\n"
+                                  else "unexpected or empty response")
+        except OSError as error:
+            report["greeting"] = str(error)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        print(json.dumps(report))
 
 
 def start(args):
@@ -322,8 +334,8 @@ def start(args):
                 with Qmp() as qmp:
                     qmp.command("set_password", protocol="vnc", password=args.password)
                     qmp.command("cont")
-                print(f"VM started (Android {args.version}).")
-                return
+                print(f"VM started (Android {args.version}).", flush=True)
+                return process
             except (FileNotFoundError, ConnectionRefusedError):
                 time.sleep(0.1)
         raise TimeoutError("QEMU startup timed out.")
@@ -355,18 +367,21 @@ def main():
     boot.add_argument("ram", type=int)
     boot.add_argument("cpus", type=int, choices=range(1, 7))
     boot.add_argument("password")
+    boot.add_argument("--watch", action="store_true")
     commands.add_parser("stop")
     commands.add_parser("slots")
     commands.add_parser("inspect")
-    commands.add_parser("diagnostics")
+    diagnostic = commands.add_parser("diagnostics")
+    diagnostic.add_argument("--probe", action="store_true")
     commands.add_parser("sample")
     args = parser.parse_args()
+    process = None
     try:
         with lock():
             if args.action == "start":
                 if not 1536 <= args.ram <= 8192:
                     raise ValueError("Guest RAM must be between 1536 and 8192 MiB.")
-                start(args)
+                process = start(args)
             elif args.action == "stop":
                 stop()
             elif args.action == "import":
@@ -376,7 +391,7 @@ def main():
             elif args.action == "inspect":
                 report_state()
             elif args.action == "diagnostics":
-                report_diagnostics()
+                report_diagnostics(args.probe)
             elif args.action == "sample":
                 fetch_sample()
             elif args.action == "remove":
@@ -392,6 +407,15 @@ def main():
             else:
                 print("Installed Android slots: " + (", ".join(
                     str(version) for version in SLOTS if installed(version)) or "none"))
+        if process is not None and args.watch:
+            print("Leave this Termux session open. Return to NNWReplace to open the guest display.",
+                  flush=True)
+            try:
+                result = process.wait()
+                print(f"QEMU exited (status {result}).")
+            except KeyboardInterrupt:
+                with lock():
+                    stop()
     except (OSError, ValueError, EOFError, RuntimeError) as error:
         parser.exit(1, f"{error}\n")
 

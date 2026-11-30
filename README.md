@@ -17,7 +17,7 @@ NNWReplace runs an Android guest on the phone through QEMU in Termux. It imports
 
 If Android does not offer **Run commands in Termux environment**, select **Manual Termux mode → Copy start command** on NNWReplace's connection screen. Choose the Android 13 sample or an existing slot and tap **Copy and open Termux**. Paste the command into the Termux terminal and press Enter. If slot 13 is empty, the sample option downloads the 2.34 GB image and checks its SHA-256.
 
-When Termux prints **VM started**, return to NNWReplace and select **Manual Termux mode → Open guest display**. To stop, tap **Copy stop** in the console, then paste and run the command in Termux. In this mode the user runs commands in Termux and NNWReplace connects to the password-protected display on the same phone.
+When Termux prints **VM started**, return to NNWReplace and select **Manual Termux mode → Open guest display**. Keep the Termux session open while the VM runs. To stop, press Ctrl+C in that session or tap **Stop VM** in NNWReplace for the terminal options. If the display fails, **Boot diagnostics** copies a command you can run in a new Termux session to check QEMU and the local display. In this mode the user runs commands in Termux and NNWReplace connects to the password-protected display on the same phone.
 
 ## Compatibility
 
