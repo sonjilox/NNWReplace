@@ -32,6 +32,8 @@ final class VmConsole extends View {
     private static final int PORT = 15991;
     private static final int RAW = 0;
     private static final int DESKTOP_SIZE = -223;
+    private static final int ROW_BATCH = 16;
+    private static final int FRAME_INTERVAL_MS = 67;
 
     private final String password;
     private final Runnable onFrame;
@@ -50,6 +52,9 @@ final class VmConsole extends View {
     private int width, height;
     private int pointerId = -1;
     private boolean frameReceived;
+    private long lastFrameRequest;
+    private byte[] pixels = new byte[0];
+    private int[] colors = new int[0];
 
     VmConsole(Context context, String password, Runnable onFrame, Consumer<String> onStage,
               Consumer<String> onFailure) {
@@ -69,6 +74,9 @@ final class VmConsole extends View {
     void close() {
         closed = true;
         disconnect();
+        synchronized (frameLock) {
+            bitmap = null;
+        }
     }
 
     private void disconnect() {
@@ -139,7 +147,14 @@ final class VmConsole extends View {
                     reason = "Could not open the guest display"
                             + (error.getMessage() == null ? "." : ": " + error.getMessage());
                 }
+            } catch (OutOfMemoryError error) {
+                synchronized (frameLock) {
+                    bitmap = null;
+                }
+                reason = "Phone memory ran low while displaying the guest. Close other apps and retry.";
             } finally {
+                pixels = new byte[0];
+                colors = new int[0];
                 output = null;
                 socket = null;
             }
@@ -199,11 +214,12 @@ final class VmConsole extends View {
             throw new IOException("Unsupported display size");
         }
         synchronized (frameLock) {
+            if (closed || (bitmap != null && width == newWidth && height == newHeight)) return;
             width = newWidth;
             height = newHeight;
-            bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-            postInvalidateOnAnimation();
+            bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565);
         }
+        postInvalidateOnAnimation();
     }
 
     private boolean readMessage(DataInputStream input) throws IOException {
@@ -250,24 +266,34 @@ final class VmConsole extends View {
         if (x + w > width || y + h > height || w == 0 || h == 0) {
             throw new IOException("Invalid framebuffer rectangle");
         }
-        int batch = Math.min(32, h);
-        byte[] line = new byte[w * batch * 4];
-        int[] colors = new int[w * batch];
-        for (int row = 0; row < h; row += batch) {
+        int batch = Math.min(ROW_BATCH, h);
+        int capacity = width * ROW_BATCH;
+        if (colors.length < capacity) {
+            pixels = new byte[capacity * 4];
+            colors = new int[capacity];
+        }
+        for (int row = 0; row < h && !closed; row += batch) {
             int rows = Math.min(batch, h - row);
-            input.readFully(line, 0, rows * w * 4);
+            input.readFully(pixels, 0, rows * w * 4);
             for (int i = 0; i < rows * w; i++) {
                 int j = i * 4;
-                colors[i] = 0xff000000 | (line[j + 2] & 255) << 16
-                        | (line[j + 1] & 255) << 8 | (line[j] & 255);
+                colors[i] = 0xff000000 | (pixels[j + 2] & 255) << 16
+                        | (pixels[j + 1] & 255) << 8 | (pixels[j] & 255);
             }
             synchronized (frameLock) {
-                bitmap.setPixels(colors, 0, w, x, y + row, w, rows);
+                if (bitmap != null) bitmap.setPixels(colors, 0, w, x, y + row, w, rows);
             }
         }
     }
 
     private void requestFrame(boolean incremental) throws IOException {
+        if (incremental) {
+            long remaining = FRAME_INTERVAL_MS
+                    - (android.os.SystemClock.elapsedRealtime() - lastFrameRequest);
+            if (remaining > 0) android.os.SystemClock.sleep(remaining);
+        }
+        if (closed) return;
+        lastFrameRequest = android.os.SystemClock.elapsedRealtime();
         synchronized (sendLock) {
             DataOutputStream wire = output;
             if (wire == null) return;

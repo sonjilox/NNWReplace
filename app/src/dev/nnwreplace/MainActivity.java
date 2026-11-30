@@ -45,10 +45,11 @@ public final class MainActivity extends Activity {
     private static final String RUN_PERMISSION = TERMUX + ".permission.RUN_COMMAND";
     private static final String PREFIX = "/data/data/com.termux/files/usr/bin/";
     private static final String HELP = "https://github.com/sonjilox/NNWReplace#quick-start";
-    private static final String CLI_PATH = "$HOME/.nnwreplace/v0.5.1";
+    private static final String CLI_PATH = "$HOME/.nnwreplace/v0.5.2";
     private static final String LEGACY_CLI_PATH = "$HOME/.nnwreplace/v0.5.0";
+    private static final String WATCH_CLI_PATH = "$HOME/.nnwreplace/v0.5.1";
     private static final String CLI_BASE = "https://raw.githubusercontent.com/sonjilox/"
-            + "NNWReplace/v0.5.1/guest/";
+            + "NNWReplace/v0.5.2/guest/";
     private static final String CONNECT_COMMAND = "mkdir -p ~/.termux && "
             + "touch ~/.termux/termux.properties && "
             + "sed -i '/^[[:space:]]*allow-external-apps[[:space:]]*=/d' "
@@ -129,6 +130,7 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         state = getSharedPreferences("vm", MODE_PRIVATE);
+        ConsoleExit.recover(this, state);
         pickSlot = saved == null ? 13 : saved.getInt("pickSlot", 13);
         state.registerOnSharedPreferenceChangeListener(resultListener);
         showDashboard();
@@ -164,7 +166,10 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         releaseTransfer();
-        if (console != null) console.close();
+        if (console != null) {
+            console.close();
+            ConsoleExit.finish(state);
+        }
         state.unregisterOnSharedPreferenceChangeListener(resultListener);
         super.onDestroy();
     }
@@ -289,6 +294,7 @@ public final class MainActivity extends Activity {
         if (console != null) {
             console.close();
             console = null;
+            ConsoleExit.finish(state);
         }
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         layout();
@@ -326,6 +332,9 @@ public final class MainActivity extends Activity {
         progress.setIndeterminateTintList(ColorStateList.valueOf(AMBER));
         feedback.addView(progress, new LinearLayout.LayoutParams(-1, dp(10)));
         updateFeedback();
+        if (state.contains(ConsoleExit.REPORT)) {
+            button(feedback, "Previous app exit report", false, true, this::showExitReport);
+        }
         String action = state.getString("action", "");
         if (busy && isTransfer(action)) {
             button(feedback, "import-sample".equals(action) ? "Cancel download" : "Cancel import",
@@ -704,6 +713,10 @@ public final class MainActivity extends Activity {
 
     private void copyManualStart(int slot, boolean sample) {
         int[] limits = resourceLimits();
+        if (sample) {
+            limits[0] = Math.min(limits[0], 3072);
+            limits[1] = Math.min(limits[1], 2);
+        }
         if (getSystemService(PowerManager.class).getCurrentThermalStatus()
                 >= PowerManager.THERMAL_STATUS_SEVERE || limits[0] < 1536) {
             showStatus("Free up memory or let the phone cool down before starting a guest.", ERROR);
@@ -722,7 +735,8 @@ public final class MainActivity extends Activity {
         String startCommand = command;
         new AlertDialog.Builder(this).setTitle("Run the start command")
                 .setMessage("Paste the copied command into Termux and press Enter. "
-                        + (sample ? "If slot 13 is empty, the sample needs 2.88 GB free. " : "")
+                        + (sample ? "Sample starts with " + limits[0] + " MiB and " + limits[1]
+                                + " vCPU. If the slot is empty, the sample needs 2.88 GB free. " : "")
                         + "Wait for VM started. Return here and choose Open guest display.")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Copy and open Termux", (dialog, which) -> {
@@ -734,7 +748,9 @@ public final class MainActivity extends Activity {
 
     private String manualCommand(String arguments, String legacyArguments) {
         String current = "\"" + CLI_PATH + "/nnwreplace.py\"";
+        String previous = "\"" + WATCH_CLI_PATH + "/nnwreplace.py\"";
         return "if [ -f " + current + " ]; then python " + current + " " + arguments
+                + "; elif [ -f " + previous + " ]; then python " + previous + " " + arguments
                 + "; else python \"" + LEGACY_CLI_PATH + "/nnwreplace.py\" "
                 + legacyArguments + "; fi";
     }
@@ -976,6 +992,7 @@ public final class MainActivity extends Activity {
     private void openConsole(String password, boolean manual) {
         if (console != null || password.isEmpty()) return;
         manualConsole = manual;
+        ConsoleExit.begin(state);
         dashboard = null;
         layout();
         root.setPadding(dp(12), dp(12), dp(12), dp(12));
@@ -1031,6 +1048,7 @@ public final class MainActivity extends Activity {
 
     private void onDisplayFrame() {
         displayConnected = true;
+        ConsoleExit.firstFrame(state);
         if (state.getBoolean(readyKey(), false)) {
             displayStage.setText("ANDROID READY · CONFIRMED");
             displayStage.setTextColor(READY);
@@ -1083,6 +1101,18 @@ public final class MainActivity extends Activity {
         displayStage.setTextColor(ERROR);
         showStatus(reason, ERROR);
         if (!manualConsole && resumed && !pending()) run("diagnostics", 20000);
+    }
+
+    private void showExitReport() {
+        String report = state.getString(ConsoleExit.REPORT, "");
+        if (report.isEmpty()) return;
+        new AlertDialog.Builder(this).setTitle("Previous app exit")
+                .setMessage(report)
+                .setNegativeButton("Close", null)
+                .setPositiveButton("Copy report", (dialog, which) ->
+                        getSystemService(ClipboardManager.class).setPrimaryClip(
+                                ClipData.newPlainText("NNWReplace app exit", report)))
+                .show();
     }
 
     private void showDiagnostics() {

@@ -39,10 +39,12 @@ The script verifies the source SHA-256 and creates a new ISO. Its BIOS menu defa
 
 ## Resources and recovery
 
-- **Balanced (50%)** is the default. The app also offers **Light (35%)**, **High (70%)**, and **Maximum (80%)**. The selected profile is an upper bound on guest memory. Available memory and the host reserve can lower the allocation. The guest can use at most 8 GiB. There is a 1.5 GiB minimum to start.
+- **Balanced (50%)** is the default. The app also offers **Light (35%)**, **High (70%)**, and **Maximum (80%)**. The selected profile is an upper bound on guest memory. Manual launches of the Android 13 sample are capped at 3 GiB and two virtual CPUs. Available memory and the host reserve can lower the allocation. The guest can use at most 8 GiB. There is a 1.5 GiB minimum to start.
 - The profile also controls how many virtual CPUs are exposed, up to six. Android and QEMU determine actual host CPU usage. On ARM phones, TCG translates guest x86 instructions in software.
 - The guest has no network adapter. The VNC display listens on loopback and requires a per-session password. The ISO is read-only. QCOW2 writes go to a temporary overlay and are discarded when the session ends.
 - QEMU exits on guest reset or after 30 minutes. If the console drops, return to the lab to check the session. If HyperOS stopped Termux, reopen Termux and check the emulator setup.
+
+After an unexpected console process exit, reopen NNWReplace and look for **Previous app exit report**. It shows the exit reason reported by Android and the last display stage, when the device makes that information available.
 
 ## Build
 
