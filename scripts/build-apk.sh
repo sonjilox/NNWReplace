@@ -15,11 +15,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mkdir -p "$work/classes" "$work/dex" "$work/assets"
-cp guest/nnwreplace.py guest/setup.sh guest/bliss-live.json guest/bliss-live.cfg "$work/assets/"
+mkdir -p "$work/classes" "$work/dex"
 "$tools/aapt2" compile --dir app/res -o "$work/res.zip"
 "$tools/aapt2" link -I "$platform" --manifest app/AndroidManifest.xml \
-    -A "$work/assets" -o "$work/resources.apk" "$work/res.zip"
+    -o "$work/resources.apk" "$work/res.zip"
 javac --release 11 -classpath "$platform" -d "$work/classes" app/src/dev/nnwreplace/*.java
 jar cf "$work/classes.jar" -C "$work/classes" .
 "$tools/d8" --min-api 33 --lib "$platform" --output "$work/dex" "$work/classes.jar"

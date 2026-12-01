@@ -22,7 +22,8 @@ ROOT = Path.home() / ".nnwreplace"
 CONTROL = ROOT / "qmp"
 SLOTS = range(13, 18)
 VNC_PORT = 15991
-TTL = "30m"
+TTL = "2h"
+SAMPLE_IMAGE = "bliss-16.9.7.iso"
 
 
 @contextmanager
@@ -109,8 +110,9 @@ def validate_disk(file):
         raise ValueError("QCOW2 uses an unsupported header or external data file.")
 
 
-def save_image(version, blocks, expected_hash=None, expected_size=None, boot_profile=None):
-    if installed(version):
+def save_image(version, blocks, expected_hash=None, expected_size=None, boot_profile=None,
+               destination=None):
+    if destination is None and installed(version):
         raise ValueError("This slot already has an image. Remove it first.")
     for abandoned in ROOT.glob(".import-*"):
         if abandoned.is_file():
@@ -147,7 +149,7 @@ def save_image(version, blocks, expected_hash=None, expected_size=None, boot_pro
                 output.write(profile.ljust(space, b"\n"))
                 output.flush()
             temporary.chmod(0o400)
-            temporary.rename(ROOT / f"android-{version}.{kind}")
+            temporary.rename(destination or ROOT / f"android-{version}.{kind}")
         finally:
             temporary.unlink(missing_ok=True)
     if boot_profile:
@@ -214,19 +216,38 @@ class SampleRedirectHandler(HTTPRedirectHandler):
         return super().redirect_request(request, response, code, message, headers, new_url)
 
 
+def cached_sample(manifest, profile):
+    sample = ROOT / SAMPLE_IMAGE
+    if sample.is_file():
+        return sample
+    # Reuse the verified, patched sample installed by earlier APKs.
+    legacy = ROOT / "android-13.iso"
+    if not legacy.is_file() or legacy.stat().st_size != manifest["size"]:
+        return None
+    with legacy.open("rb") as image:
+        image.seek(manifest["configOffset"])
+        if image.read(manifest["configSize"]) == profile.ljust(manifest["configSize"], b"\n"):
+            return legacy
+    return None
+
+
+def sample_config():
+    path = Path(__file__).parent
+    return (json.loads((path / "bliss-live.json").read_text()),
+            (path / "bliss-live.cfg").read_bytes())
+
+
 def fetch_sample():
-    if installed(13):
-        print("Using the image already in Android slot 13.")
+    manifest, profile = sample_config()
+    if cached_sample(manifest, profile):
+        print("Using the installed Bliss OS sample.")
         return
     if vm_running():
         raise ValueError("Stop the running VM before downloading a sample.")
-    path = Path(__file__).parent
-    manifest = json.loads((path / "bliss-live.json").read_text())
     expected_size = manifest["size"]
     check_sample_url(manifest["url"])
     if shutil.disk_usage(ROOT).free < expected_size + 512 * 1024**2:
         raise ValueError("Free up at least 2.88 GB for the Android 13 sample.")
-    profile = (path / "bliss-live.cfg").read_bytes()
 
     def download():
         print("Downloading the Android 13 sample (2.34 GB)…", flush=True)
@@ -246,7 +267,7 @@ def fetch_sample():
         print("Verifying SHA-256…", flush=True)
 
     save_image(13, download(), manifest["sha256"], expected_size,
-               (manifest["configOffset"], manifest["configSize"], profile))
+               (manifest["configOffset"], manifest["configSize"], profile), ROOT / SAMPLE_IMAGE)
 
 
 def vm_running():
@@ -301,8 +322,10 @@ def start(args):
             raise ValueError("Stop the current VM before launching another.")
     except (FileNotFoundError, ConnectionRefusedError):
         CONTROL.unlink(missing_ok=True)
-    image = installed(args.version)
+    image = cached_sample(*sample_config()) if args.sample else installed(args.version)
     if not image:
+        if args.sample:
+            raise ValueError("The Bliss OS sample is missing. Run the sample command first.")
         raise ValueError(f"No image in slot {args.version}. Import an image first.")
     if image.suffix == ".qcow2":
         validate_disk(image)
@@ -334,7 +357,8 @@ def start(args):
                 with Qmp() as qmp:
                     qmp.command("set_password", protocol="vnc", password=args.password)
                     qmp.command("cont")
-                print(f"VM started (Android {args.version}).", flush=True)
+                label = "Bliss OS · Android 13" if args.sample else f"Android slot {args.version}"
+                print(f"VM started ({label}).", flush=True)
                 return process
             except (FileNotFoundError, ConnectionRefusedError):
                 time.sleep(0.1)
@@ -368,6 +392,7 @@ def main():
     boot.add_argument("cpus", type=int, choices=range(1, 7))
     boot.add_argument("password")
     boot.add_argument("--watch", action="store_true")
+    boot.add_argument("--sample", action="store_true")
     commands.add_parser("stop")
     commands.add_parser("slots")
     commands.add_parser("inspect")
@@ -381,6 +406,8 @@ def main():
             if args.action == "start":
                 if not 1536 <= args.ram <= 8192:
                     raise ValueError("Guest RAM must be between 1536 and 8192 MiB.")
+                if args.sample and args.version != 13:
+                    raise ValueError("The Bliss OS sample requires Android 13.")
                 process = start(args)
             elif args.action == "stop":
                 stop()
@@ -412,7 +439,10 @@ def main():
                   flush=True)
             try:
                 result = process.wait()
-                print(f"QEMU exited (status {result}).")
+                if result == 124:
+                    print("QEMU stopped after the 2-hour session limit.")
+                else:
+                    print(f"QEMU exited (status {result}).")
             except KeyboardInterrupt:
                 with lock():
                     stop()

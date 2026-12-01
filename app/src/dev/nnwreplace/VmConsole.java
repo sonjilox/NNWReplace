@@ -37,7 +37,7 @@ final class VmConsole extends View {
     private static final int RAW = 0;
     private static final int DESKTOP_SIZE = -223;
     private static final int ROW_BATCH = 16;
-    private static final int FRAME_INTERVAL_MS = 67;
+    private static final int FRAME_INTERVAL_MS = 33;
     private static final int INPUT_QUEUE_CAPACITY = 512;
     private static final int INPUT_MOVE_LIMIT = INPUT_QUEUE_CAPACITY / 2;
 
@@ -210,8 +210,9 @@ final class VmConsole extends View {
         int nameLength = input.readInt();
         if (nameLength < 0 || nameLength > 4096) throw new IOException("Invalid desktop name");
         input.readFully(new byte[nameLength]);
-        wire.write(new byte[]{0, 0, 0, 0, 32, 24, 0, 1, 0, (byte) 255,
-                0, (byte) 255, 0, (byte) 255, 16, 8, 0, 0, 0, 0});
+        // Request little-endian RGB565 to halve raw framebuffer traffic.
+        wire.write(new byte[]{0, 0, 0, 0, 16, 16, 0, 1, 0, 31,
+                0, 63, 0, 31, 11, 5, 0, 0, 0, 0});
         wire.writeByte(2);
         wire.writeByte(0);
         wire.writeShort(2);
@@ -279,16 +280,17 @@ final class VmConsole extends View {
         int batch = Math.min(ROW_BATCH, h);
         int capacity = width * ROW_BATCH;
         if (colors.length < capacity) {
-            pixels = new byte[capacity * 4];
+            pixels = new byte[capacity * 2];
             colors = new int[capacity];
         }
         for (int row = 0; row < h && !closed; row += batch) {
             int rows = Math.min(batch, h - row);
-            input.readFully(pixels, 0, rows * w * 4);
+            input.readFully(pixels, 0, rows * w * 2);
             for (int i = 0; i < rows * w; i++) {
-                int j = i * 4;
-                colors[i] = 0xff000000 | (pixels[j + 2] & 255) << 16
-                        | (pixels[j + 1] & 255) << 8 | (pixels[j] & 255);
+                int j = i * 2;
+                int rgb = (pixels[j] & 255) | (pixels[j + 1] & 255) << 8;
+                colors[i] = 0xff000000 | (rgb & 0xf800) << 8
+                        | (rgb & 0x07e0) << 5 | (rgb & 0x001f) << 3;
             }
             synchronized (frameLock) {
                 if (bitmap != null) bitmap.setPixels(colors, 0, w, x, y + row, w, rows);

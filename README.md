@@ -1,50 +1,31 @@
 # NNWReplace
 
-NNWReplace runs an Android guest on the phone through QEMU in Termux. It imports bootable x86-64 images, lets you choose a resource profile, and opens an interactive guest display. It runs with a locked bootloader and leaves the phone's system partitions untouched.
+NNWReplace runs BIOS x86-64 guest images in QEMU on Android through Termux. It opens an interactive display on the phone and works with a locked bootloader. All guest storage changes are confined to the Termux session.
 
 [Download the APK from GitHub Releases](https://github.com/sonjilox/NNWReplace/releases/latest)
 
-## Quick start
+## Start a guest
 
-1. Install the APK and open **NNWReplace**. If Termux is missing, tap **Get Termux** to open the official F-Droid listing and install it.
-2. Tap **Copy command and open Termux**. Wait for Termux to finish its first launch, then paste the command at the prompt and press Enter. It enables Termux's documented external command setting. Return to NNWReplace.
-3. Tap **Connect and install** and allow the requested Termux command permission. NNWReplace installs and checks the emulator packages automatically. If Android does not show a permission prompt, tap **Open app permissions** and enable the Termux command permission there. Allow that permission only for apps you trust. [Termux documentation](https://github.com/termux/termux-app/wiki/RUN_COMMAND-Intent)
-4. Select the empty Android 13 slot and tap **Try Android 13** to download and install the sample directly into Termux. The download is 2.34 GB and needs at least 2.88 GB free, including working space. Keep NNWReplace open until it finishes. To use your own ISO or QCOW2, choose a slot and tap **Import image** instead.
-5. Pick a performance profile and tap **Boot Android**. The console shows when QEMU starts and when the first frame arrives. Once the Android home screen is usable, tap **Mark Android ready** and confirm. Boot can take several minutes under software emulation.
-6. If the display fails, use **Retry display** or **Boot diagnostics**. **Copy diagnostics** copies the display error, QEMU status, and recent QEMU host log to the clipboard. Use **Stop VM** to end the session.
+1. Install and open [Termux from F-Droid](https://f-droid.org/packages/com.termux/) once.
+2. In NNWReplace, open **Catalog** and choose **Bliss OS 16.9.7** or a slot under **Local images**. Choose **Copy and open Termux**, paste the command at the prompt, and press Enter. The command installs QEMU and its dependencies in Termux.
+3. When Termux prints **VM started**, return to NNWReplace through Android's recent apps screen. Select **Session → Open guest display** and keep the Termux session running. **Display connected** means that the first VNC frame arrived. The Android home screen indicates when the guest has finished booting.
+4. Use **Stop VM** for the terminal instructions or press Ctrl+C in the Termux session running the guest.
 
-## Manual Termux mode
+NNWReplace uses only commands you paste into Termux. The launcher requires no Termux command permission.
 
-If Android does not offer **Run commands in Termux environment**, select **Manual Termux mode → Copy start command** on NNWReplace's connection screen. Choose the Android 13 sample or an existing slot and tap **Copy and open Termux**. Paste the command into the Termux terminal and press Enter. If slot 13 is empty, the sample option downloads the 2.34 GB image and checks its SHA-256.
+## Catalog
 
-When Termux prints **VM started**, return to NNWReplace and select **Manual Termux mode → Open guest display**. Keep the Termux session open while the VM runs. To stop, press Ctrl+C in that session or tap **Stop VM** in NNWReplace for the terminal options. If the display fails, **Boot diagnostics** copies a command you can run in a new Termux session to check QEMU and the local display. In this mode the user runs commands in Termux and NNWReplace connects to the password-protected display on the same phone.
+- **Bliss OS 16.9.7 FOSS** is an Android 13 live ISO for the virtual machine. The initial download is 2.34 GB and needs 2.88 GB of free space including working space. Termux verifies the upstream SHA-256 before applying the software graphics boot profile. The runtime reuses compatible samples installed with previous versions.
+- **Local images** offers Android slots 13–17 for bootable BIOS x86-64 ISOs and standalone QCOW2 disks. Place your file in Downloads, run `termux-setup-storage` once in Termux, and use **Import from Downloads**. The slot number is a label for your image. The catalog ships with the Bliss OS Android 13 sample.
+- **Xiaomi phones** lists Xiaomi 17, 15, 14 and 13, their launch software, and links to [Xiaomi's official ROM catalog](https://new.c.mi.com/global/miuidownload/index). Xiaomi OTA, Recovery and Fastboot packages require their matching physical hardware. The virtual machine presents a PC to the guest.
 
-## Compatibility
+## Performance and diagnostics
 
-- Host target: Xiaomi 13, 14, 15 and 17 with Android 13 or later and 64-bit Termux. These devices have yet to be tested in person.
-- Guest images: bootable BIOS x86-64 ISO files and standalone BIOS QCOW2 disks. Slots 13–17 are labels for your files. The in-app sample is available for Android 13.
-- Xiaomi OTA packages, fastboot bundles, and Xiaomi-specific drivers require their target hardware. This app emulates a PC. A locked phone's own boot process is governed by Verified Boot. [Android Open Source Project](https://source.android.com/docs/security/features/verifiedboot/device-state)
+The 35%, 50%, 70% and 80% profiles determine the maximum guest resource allocation. The app reserves memory for Android and limits guest memory to 8 GiB. The Bliss OS sample uses up to 3 GiB and two vCPUs. The guest has no network adapter and the password-protected VNC server listens on loopback. ISOs are read-only, and QCOW2 writes go to a temporary overlay.
 
-## Android 13 Live on Bliss OS
+The display requests 16-bit RGB565 frames to reduce traffic between QEMU and the app. On ARM phones, QEMU translates the x86-64 guest in software, so animation speed and boot time still depend on the device. Physical Xiaomi devices need individual testing.
 
-**Try Android 13** streams the official [Bliss OS 16.9.7 FOSS x86-64 ISO from 2024-10-11](https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Generic/Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso/download) to Termux. It checks the exact byte count and the upstream SHA-256 before applying the live boot profile and installing the ISO. An interrupted or canceled transfer leaves the slot empty. When importing the original ISO manually, select **VM and other options → Vbox/VMWare - No HW Acceleration** in its boot menu. [Bliss OS graphics documentation](https://docs.blissos.org/knowledgebase/troubleshooting/graphics-troubleshooting/)
-
-To build the optional NNWReplace live ISO on a computer with Python 3.11 or later, run:
-
-```sh
-python3 guest/build_bliss_live.py Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso NNWReplace-Android13.iso
-```
-
-The script verifies the source SHA-256 and creates a new ISO. Its BIOS menu defaults to live boot with software graphics and includes a diagnostic entry. The kernel and Android userspace come from the FOSS Bliss OS release. The full guest boot still needs end-to-end verification.
-
-## Resources and recovery
-
-- **Balanced (50%)** is the default. The app also offers **Light (35%)**, **High (70%)**, and **Maximum (80%)**. The selected profile is an upper bound on guest memory. Manual launches of the Android 13 sample are capped at 3 GiB and two virtual CPUs. Available memory and the host reserve can lower the allocation. The guest can use at most 8 GiB. There is a 1.5 GiB minimum to start.
-- The profile also controls how many virtual CPUs are exposed, up to six. Android and QEMU determine actual host CPU usage. On ARM phones, TCG translates guest x86 instructions in software.
-- The guest has no network adapter. The VNC display listens on loopback and requires a per-session password. The ISO is read-only. QCOW2 writes go to a temporary overlay and are discarded when the session ends.
-- QEMU exits on guest reset or after 30 minutes. If the console drops, return to the lab to check the session. If HyperOS stopped Termux, reopen Termux and check the emulator setup.
-
-After an unexpected console process exit, reopen NNWReplace and look for **Previous app exit report**. It shows the exit reason reported by Android and the last display stage, when the device makes that information available.
+Use **Boot diagnostics** to copy a command into a new Termux session while the guest is running. It prints QEMU status, the VNC greeting, and the recent QEMU log. A VNC response indicates that the display server is reachable. QEMU stops on a guest reboot or after two hours. After an unexpected app exit, **Previous app exit report** shows Android's recorded exit reason when available.
 
 ## Build
 
@@ -54,4 +35,10 @@ On Linux, install JDK 17+, Python 3, Android SDK Platform 35 and Build Tools 35.
 ./scripts/build-apk.sh
 ```
 
-The script outputs `build/NNWReplace-debug.apk`. Keep the generated `build/debug.keystore` to install subsequent local builds over the same installation. Set `NNW_DEBUG_KEYSTORE` to use an existing debug key.
+The script outputs `build/NNWReplace-debug.apk`. Keep `build/debug.keystore` to upgrade the same installation, or provide your own key via `NNW_DEBUG_KEYSTORE`. The APK fetches its Termux runtime from the matching GitHub release tag.
+
+The optional live ISO builder accepts the official [Bliss OS 16.9.7 FOSS ISO](https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Generic/Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso/download):
+
+```sh
+python3 guest/build_bliss_live.py Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso NNWReplace-Android13.iso
+```
