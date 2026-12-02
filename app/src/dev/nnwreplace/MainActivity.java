@@ -12,6 +12,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.view.Gravity;
@@ -61,7 +62,8 @@ public final class MainActivity extends Activity {
             page = saved.getString("page", "session");
             showPhoneCatalog = saved.getBoolean("showPhoneCatalog");
         }
-        if ("catalog".equals(page)) showCatalog();
+        if (!"xiaomi".equalsIgnoreCase(Build.BRAND)) showUnsupportedHost();
+        else if ("catalog".equals(page)) showCatalog();
         else showSession();
     }
 
@@ -81,7 +83,7 @@ public final class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (console != null || !"session".equals(page)) showSession();
+        if ("xiaomi".equalsIgnoreCase(Build.BRAND) && (console != null || !"session".equals(page))) showSession();
         else super.onBackPressed();
     }
 
@@ -117,6 +119,14 @@ public final class MainActivity extends Activity {
         } else {
             root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         }
+    }
+
+    private void showUnsupportedHost() {
+        screen("NNWReplace", false, true);
+        var notice = card(body);
+        text(notice, "Xiaomi phone required", 22, TEXT, true);
+        text(notice, "This build runs on Xiaomi-branded ARM64 phones with Android 13 or newer.",
+                15, MUTED, false);
     }
 
     private void showSession() {
@@ -197,13 +207,13 @@ public final class MainActivity extends Activity {
         }).setSelected(showPhoneCatalog);
         gap(body, 15);
         if (showPhoneCatalog) {
-            text(body, "Stock firmware", 20, TEXT, true);
+            text(body, "Firmware sources", 20, TEXT, true);
             text(body, "Official packages for the matching physical phone and region.",
                     14, MUTED, false);
             gap(body, 10);
             for (var device : FirmwareCatalog.DEVICES) {
-                catalogEntry(body, device.model, "Xiaomi " + device.model, device.system,
-                        device.color, () -> showFirmware(device));
+                catalogEntry(body, device.series, device.name, "Official firmware and device details",
+                        0xff494078, () -> showFirmware(device));
             }
         } else {
             text(body, "Virtual machine images", 20, TEXT, true);
@@ -211,15 +221,14 @@ public final class MainActivity extends Activity {
             gap(body, 10);
             catalogEntry(body, "PC", "Import image", "Select a downloaded file",
                     0xff354a70, this::pickImage);
-            button(body, "Browse 4PDA", false, () -> openLink("https://4pda.to/forum/"));
+            button(body, "Browse 4PDA", false, () -> openLink(FirmwareCatalog.FORUM));
         }
         addNav(true);
     }
 
     private void showFirmware(FirmwareCatalog.Device device) {
-        new AlertDialog.Builder(this).setTitle("Xiaomi " + device.model)
-                .setMessage("Launch software: " + device.system + ".\n\n"
-                        + "Xiaomi Recovery and Fastboot packages belong to the physical phone. "
+        new AlertDialog.Builder(this).setTitle(device.name)
+                .setMessage("Xiaomi Recovery and Fastboot packages belong to the physical phone. "
                         + "NNWReplace can open the source page for your exact model and region.")
                 .setPositiveButton("Official ROM catalog", (d, w) -> openLink(FirmwareCatalog.ROM_INDEX))
                 .setNeutralButton("Device details", (d, w) -> openLink(device.details))
@@ -250,7 +259,7 @@ public final class MainActivity extends Activity {
             // A document provider may omit metadata.
         }
         String name = title;
-        runWork("Importing image…", () -> {
+        runWork("Checking image…", () -> {
             vm.importImage(uri);
             state.edit().putString("imageName", name).apply();
         }, this::showSession);

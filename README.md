@@ -1,17 +1,17 @@
 # NNWReplace
 
-NNWReplace runs user-selected PC images in an embedded QEMU engine on ARM64 Android 13 or later. It uses an app-private display socket. The app requests no system or network permissions.
+NNWReplace runs user-selected PC images in an embedded QEMU engine on Xiaomi-branded ARM64 phones with Android 13 or later. It uses an app-private display socket. The app requests no system or network permissions.
 
 ## Run a virtual machine
 
 1. Visit your preferred image source in a browser. **Catalog → VM images → Browse 4PDA** opens the 4PDA forum. Download the image you choose to the phone.
-2. In NNWReplace, tap **Import image** and select a bootable x86-64 BIOS ISO or standalone QCOW2. Import makes a private copy, so keep room for both the download and the copy.
+2. In NNWReplace, tap **Import image** and select a bootable x86-64 BIOS ISO or standalone QCOW2. Import checks the image header before making a private copy, so keep room for both the download and the copy.
 3. Tap **Start VM**. The guest's first image appears in **Guest display**. **Display connected** confirms the first frame, and the guest's own desktop indicates when it has booted.
 4. Use **Stop VM** to end the session. **Boot diagnostics** shows engine output if available.
 
 The ISO is read-only. QCOW2 writes go to a temporary snapshot. The VM has no network adapter and stops at a guest reboot or after two hours. Resource settings cap guest RAM and vCPUs using current host memory and thermal status.
 
-**Catalog → Xiaomi phones** lists Xiaomi 13, 14, 15 and 17 and links to their official firmware catalog. A phone-specific Recovery ZIP, OTA, or Fastboot archive depends on the corresponding physical hardware. NNWReplace presents an x86-64 PC to the guest and has no flashing function. Boot and performance depend on the selected guest and the host device.
+**Catalog → Xiaomi phones** lists Xiaomi flagship families from Mi 11 Ultra through Xiaomi 18 Pro Max and links to their official firmware catalog. A phone-specific Recovery ZIP, OTA, GSI, or Fastboot archive depends on the corresponding physical hardware. NNWReplace presents an x86-64 PC to the guest and has no flashing function. Boot and performance depend on the selected guest and the host device.
 
 ## Build on Linux
 

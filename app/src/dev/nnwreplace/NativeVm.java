@@ -4,6 +4,7 @@ import android.content.Context;
 import android.net.Uri;
 import android.system.ErrnoException;
 import android.system.Os;
+import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -37,11 +38,14 @@ final class NativeVm {
         Files.createDirectories(directory.toPath());
         File staging = File.createTempFile("import-", ".tmp", directory);
         try {
-            try (InputStream in = context.getContentResolver().openInputStream(uri)) {
-                if (in == null) throw new IOException("Could not open the selected file.");
-                Files.copy(in, staging.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            try (InputStream input = context.getContentResolver().openInputStream(uri)) {
+                if (input == null) throw new IOException("Could not open the selected file.");
+                var buffered = new BufferedInputStream(input, GuestImage.PROBE_BYTES);
+                buffered.mark(GuestImage.PROBE_BYTES);
+                GuestImage.inspect(buffered);
+                buffered.reset();
+                Files.copy(buffered, staging.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
-            format(staging);
             Files.move(staging.toPath(), image().toPath(),
                     StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } finally {
@@ -49,34 +53,12 @@ final class NativeVm {
         }
     }
 
-    private String format(File file) throws IOException {
-        try (var in = new RandomAccessFile(file, "r")) {
-            if (in.length() >= 72 && in.readInt() == 0x514649fb) {
-                int version = in.readInt();
-                if ((version != 2 && version != 3) || in.readLong() != 0 || in.readInt() != 0
-                        || (version == 3 && (in.length() < 104 || externalData(in)))) {
-                    throw new IOException("This QCOW2 image needs an external file or uses an unsupported header.");
-                }
-                return "qcow2";
-            }
-            byte[] descriptor = new byte[5];
-            for (int sector = 16; sector < 32 && in.length() > sector * 2048L + 6; sector++) {
-                in.seek(sector * 2048L + 1);
-                in.readFully(descriptor);
-                if (Arrays.equals(descriptor, new byte[]{'C', 'D', '0', '0', '1'})) return "iso";
-            }
-        }
-        throw new IOException("Choose a bootable x86-64 ISO or standalone QCOW2. Phone ROM archives use a different format.");
-    }
-
-    private boolean externalData(RandomAccessFile in) throws IOException {
-        in.seek(72);
-        return (in.readLong() & 4) != 0;
-    }
-
     void start(int ram, int cpus) throws Exception {
         File source = image();
-        String kind = format(source);
+        GuestImage kind;
+        try (InputStream input = Files.newInputStream(source.toPath())) {
+            kind = GuestImage.inspect(input);
+        }
         if (isRunning()) throw new IOException("Stop the current VM first.");
         Files.createDirectories(directory.toPath());
         Files.deleteIfExists(new File(socketPath()).toPath());
@@ -108,7 +90,7 @@ final class NativeVm {
                 "-display", "none", "-vga", "std", "-nic", "none", "-monitor", "none",
                 "-serial", "none", "-parallel", "none", "-no-reboot",
                 "-device", "qemu-xhci", "-device", "usb-tablet", "-vnc", "unix:" + socketPath()));
-        if (kind.equals("iso")) {
+        if (kind == GuestImage.ISO) {
             args.addAll(Arrays.asList("-cdrom", source.getPath(), "-boot", "order=d"));
         } else {
             args.addAll(Arrays.asList("-drive", "file=" + source.getPath() + ",if=ide,format=qcow2,snapshot=on"));
