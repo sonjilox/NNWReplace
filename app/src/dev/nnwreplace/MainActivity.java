@@ -37,6 +37,7 @@ public final class MainActivity extends Activity {
     private static final int[] BUDGETS = {35, 50, 70, 80};
     private static final long MIB = 1024L * 1024;
     private static final int PICK_IMAGE = 31;
+    private static final int PICK_FIRMWARE = 32;
 
     private NativeVm vm;
     private boolean busy;
@@ -149,6 +150,7 @@ public final class MainActivity extends Activity {
                 () -> { if (vm.isRunning()) openDisplay(); else confirmLaunch(); }).setEnabled(!busy);
         button(session, prepared ? "Replace image" : "Import image", !prepared, this::pickImage)
                 .setEnabled(!busy && !vm.isRunning());
+        button(session, "Inspect firmware ZIP", false, this::pickFirmware).setEnabled(!busy);
         gap(body, 16);
 
         var resources = card(body);
@@ -210,6 +212,7 @@ public final class MainActivity extends Activity {
             text(body, "Firmware sources", 20, TEXT, true);
             text(body, "Official packages for the matching physical phone and region.",
                     14, MUTED, false);
+            button(body, "Inspect firmware ZIP", true, this::pickFirmware).setEnabled(!busy);
             gap(body, 10);
             for (var device : FirmwareCatalog.DEVICES) {
                 catalogEntry(body, device.series, device.name, "Official firmware and device details",
@@ -236,19 +239,33 @@ public final class MainActivity extends Activity {
     }
 
     private void pickImage() {
-        if (busy || vm.isRunning()) return;
+        if (!busy && !vm.isRunning()) pickDocument(PICK_IMAGE);
+    }
+
+    private void pickFirmware() {
+        if (!busy) pickDocument(PICK_FIRMWARE);
+    }
+
+    private void pickDocument(int requestCode) {
         var picker = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("*/*");
-        startActivityForResult(picker, PICK_IMAGE);
+        startActivityForResult(picker, requestCode);
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != PICK_IMAGE || resultCode != RESULT_OK || data == null
-                || data.getData() == null || busy || vm.isRunning()) return;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null || busy) return;
         Uri uri = data.getData();
+        if (requestCode == PICK_FIRMWARE) {
+            var report = new StringBuilder();
+            runWork("Reading firmware ZIP…",
+                    () -> report.append(FirmwareZip.inspect(getContentResolver(), uri, Build.DEVICE)),
+                    () -> message("Firmware ZIP", report.toString()));
+            return;
+        }
+        if (requestCode != PICK_IMAGE || vm.isRunning()) return;
         String title = "Imported image";
         try (var result = getContentResolver().query(uri,
                 new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {

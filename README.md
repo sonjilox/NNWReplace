@@ -13,6 +13,10 @@ The ISO is read-only. QCOW2 writes go to a temporary snapshot. The VM has no net
 
 **Catalog → Xiaomi phones** lists Xiaomi flagship families from Mi 11 Ultra through Xiaomi 18 Pro Max and links to their official firmware catalog. A phone-specific Recovery ZIP, OTA, GSI, or Fastboot archive depends on the corresponding physical hardware. NNWReplace presents an x86-64 PC to the guest and has no flashing function. Boot and performance depend on the selected guest and the host device.
 
+## Inspect a Xiaomi firmware ZIP
+
+Download the ZIP to the phone and choose **Inspect firmware ZIP**. The app lists recognizable partition images such as `boot.img`, `recovery.img`, `vendor_boot.img` and `super.img`, and indicates when it finds an OTA `payload.bin`. If the ZIP includes OTA text metadata, it compares its declared device code with the phone's device code. The inspection reads the archive directory and a bounded amount of metadata. It does not extract partition images or verify signatures.
+
 ## Build on Linux
 
 Install JDK 17+, Python 3, `ar`, `bsdtar`, Android SDK Platform 35 and Build Tools 35.0.0. Set `ANDROID_HOME` and run:
