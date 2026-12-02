@@ -9,6 +9,7 @@ tools="$sdk/build-tools/35.0.0"
 platform="$sdk/platforms/android-35/android.jar"
 out="$PWD/build"
 mkdir -p "$out"
+python3 scripts/prepare-engine.py
 work=$(mktemp -d "$out/apk.XXXXXXXX")
 cleanup() {
     python3 -c 'import shutil, sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "$work"
@@ -18,11 +19,12 @@ trap cleanup EXIT
 mkdir -p "$work/classes" "$work/dex"
 "$tools/aapt2" compile --dir app/res -o "$work/res.zip"
 "$tools/aapt2" link -I "$platform" --manifest app/AndroidManifest.xml \
-    -o "$work/resources.apk" "$work/res.zip"
+    -A "$out/engine/assets" -o "$work/resources.apk" "$work/res.zip"
 javac --release 11 -classpath "$platform" -d "$work/classes" app/src/dev/nnwreplace/*.java
 jar cf "$work/classes.jar" -C "$work/classes" .
 "$tools/d8" --min-api 33 --lib "$platform" --output "$work/dex" "$work/classes.jar"
 jar --update --file "$work/resources.apk" -C "$work/dex" classes.dex
+jar --update --file "$work/resources.apk" -C "$out/engine" lib
 "$tools/zipalign" -p -f 4 "$work/resources.apk" "$work/aligned.apk"
 key=${NNW_DEBUG_KEYSTORE:-"$out/debug.keystore"}
 if [[ ! -f "$key" ]]; then

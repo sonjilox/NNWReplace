@@ -4,9 +4,6 @@ import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
-import android.content.ClipData;
-import android.content.ClipDescription;
-import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
@@ -16,7 +13,6 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Bundle;
-import android.os.PersistableBundle;
 import android.os.PowerManager;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -27,7 +23,6 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import java.security.SecureRandom;
 import java.util.Locale;
 
 public final class MainActivity extends Activity {
@@ -40,14 +35,10 @@ public final class MainActivity extends Activity {
     private static final int ERROR = 0xffffb5aa;
     private static final int[] BUDGETS = {35, 50, 70, 80};
     private static final long MIB = 1024L * 1024;
-    private static final String TERMUX = "com.termux";
-    private static final String TERMUX_DOWNLOAD = "https://f-droid.org/packages/com.termux/";
-    private static final String RELEASE = "v0.7.0";
-    private static final String RUNTIME = "$HOME/.nnwreplace/" + RELEASE;
-    private static final String CLI = "python \"" + RUNTIME + "/nnwreplace.py\" ";
-    private static final String RAW = "https://raw.githubusercontent.com/sonjilox/NNWReplace/"
-            + RELEASE + "/guest/";
+    private static final int PICK_IMAGE = 31;
 
+    private NativeVm vm;
+    private boolean busy;
     private SharedPreferences state;
     private LinearLayout root;
     private LinearLayout body;
@@ -63,6 +54,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        vm = new NativeVm(this);
         state = getSharedPreferences("vm", MODE_PRIVATE);
         ConsoleExit.recover(this, state);
         if (saved != null) {
@@ -83,6 +75,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         closeDisplay();
+        vm.stop();
         super.onDestroy();
     }
 
@@ -130,24 +123,22 @@ public final class MainActivity extends Activity {
         closeDisplay();
         page = "session";
         screen("NNWReplace", false, true);
-        boolean prepared = state.contains("manualPassword");
+        boolean prepared = vm.image().isFile();
         var session = card(body);
         var hero = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 new int[]{0xff393262, 0xff242238, 0xff222337});
         hero.setCornerRadius(dp(24));
         session.setBackground(hero);
-        var badge = text(session, "TERMUX  /  MANUAL", 12, BLUE, true);
-        badge.setLetterSpacing(0.08f);
-        gap(session, 8);
-        text(session, state.getString("lastImage", prepared ? "Guest session" : "Start a virtual machine"),
+        text(session, prepared ? state.getString("imageName", "Imported image") : "Start a virtual machine",
                 26, TEXT, true);
-        gap(session, 4);
-        text(session, prepared ? "When Termux shows VM started, open the guest display here."
-                : "Choose a bootable image to prepare a launch command for Termux.", 15, MUTED, false);
+        gap(session, 6);
+        text(session, prepared ? "The image is stored on this phone."
+                : "Download an image, then import it from your files.", 15, MUTED, false);
         gap(session, 10);
-        if (prepared) button(session, "Open guest display", true, this::openDisplay);
-        button(session, "Choose an image", !prepared, this::showImageCatalog);
-        button(session, "Open Termux", false, this::openTermux);
+        if (prepared) button(session, vm.isRunning() ? "Open guest display" : "Start VM", true,
+                () -> { if (vm.isRunning()) openDisplay(); else confirmLaunch(); }).setEnabled(!busy);
+        button(session, prepared ? "Replace image" : "Import image", !prepared, this::pickImage)
+                .setEnabled(!busy && !vm.isRunning());
         gap(body, 16);
 
         var resources = card(body);
@@ -169,7 +160,7 @@ public final class MainActivity extends Activity {
 
         var tools = row(body);
         button(tools, "Boot diagnostics", false, this::showDiagnostics);
-        button(tools, "Stop VM", false, this::showStop);
+        button(tools, "Stop VM", false, this::showStop).setEnabled(vm.isRunning());
         String report = state.getString(ConsoleExit.REPORT, "");
         if (!report.isEmpty()) {
             button(body, "Previous app exit report", false, () -> message("Previous app exit report", report));
@@ -215,12 +206,12 @@ public final class MainActivity extends Activity {
                         device.color, () -> showFirmware(device));
             }
         } else {
-            text(body, "Launch in QEMU", 20, TEXT, true);
+            text(body, "Virtual machine images", 20, TEXT, true);
+            text(body, "Bootable x86-64 BIOS ISO or standalone QCOW2.", 14, MUTED, false);
             gap(body, 10);
-            catalogEntry(body, "13", "Bliss OS 16.9.7", "Android 13 · x86-64 · 2.34 GB",
-                    0xff494078, () -> confirmLaunch(13, true));
-            catalogEntry(body, "PC", "Local images", "Slots 13–17 · BIOS ISO or QCOW2",
-                    0xff354a70, this::showLocalImages);
+            catalogEntry(body, "PC", "Import image", "Select a downloaded file",
+                    0xff354a70, this::pickImage);
+            button(body, "Browse 4PDA", false, () -> openLink("https://4pda.to/forum/"));
         }
         addNav(true);
     }
@@ -229,130 +220,103 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Xiaomi " + device.model)
                 .setMessage("Launch software: " + device.system + ".\n\n"
                         + "Xiaomi Recovery and Fastboot packages belong to the physical phone. "
-                        + "Choose your exact model and region in Xiaomi's official ROM catalog.")
+                        + "NNWReplace can open the source page for your exact model and region.")
                 .setPositiveButton("Official ROM catalog", (d, w) -> openLink(FirmwareCatalog.ROM_INDEX))
                 .setNeutralButton("Device details", (d, w) -> openLink(device.details))
                 .setNegativeButton("Close", null).show();
     }
 
-    private void showLocalImages() {
-        var slots = new String[5];
-        for (int i = 0; i < slots.length; i++) slots[i] = "Android " + (13 + i);
-        new AlertDialog.Builder(this).setTitle("Choose an Android slot")
-                .setItems(slots, (picker, i) -> {
-                    int slot = 13 + i;
-                    new AlertDialog.Builder(this).setTitle(slots[i])
-                            .setItems(new String[]{"Launch existing image", "Import from Downloads"},
-                                    (d, action) -> {
-                                        if (action == 0) confirmLaunch(slot, false);
-                                        else confirmImport(slot);
-                                    })
-                            .setNegativeButton("Close", null).show();
-                }).setNegativeButton("Cancel", null).show();
+    private void pickImage() {
+        if (busy || vm.isRunning()) return;
+        var picker = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*");
+        startActivityForResult(picker, PICK_IMAGE);
     }
 
-    private void confirmImport(int slot) {
-        new AlertDialog.Builder(this).setTitle("Import from Downloads")
-                .setMessage("Place your bootable BIOS x86-64 ISO or standalone QCOW2 in Downloads. "
-                        + "In Termux, run termux-setup-storage once and allow file access. "
-                        + "Paste the import command and enter the exact file name when asked. "
-                        + "An occupied slot is preserved.")
-                .setPositiveButton("Copy import command", (d, w) -> copyAndOpen(setupCommand()
-                        + " && (printf 'File name in Downloads: '; IFS= read -r image && "
-                        + CLI + "import " + slot + " \"$HOME/storage/downloads/$image\")"))
-                .setNegativeButton("Cancel", null).show();
-    }
-
-    private void confirmLaunch(int slot, boolean sample) {
-        int[] limits = resourceLimits();
-        if (sample) {
-            limits[0] = Math.min(limits[0], 3072);
-            limits[1] = Math.min(limits[1], 2);
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != PICK_IMAGE || resultCode != RESULT_OK || data == null
+                || data.getData() == null || busy || vm.isRunning()) return;
+        Uri uri = data.getData();
+        String title = "Imported image";
+        try (var result = getContentResolver().query(uri,
+                new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (result != null && result.moveToFirst() && result.getString(0) != null) {
+                title = result.getString(0);
+            }
+        } catch (RuntimeException ignored) {
+            // A document provider may omit metadata.
         }
+        String name = title;
+        runWork("Importing image…", () -> {
+            vm.importImage(uri);
+            state.edit().putString("imageName", name).apply();
+        }, this::showSession);
+    }
+
+    private void confirmLaunch() {
+        int[] limits = resourceLimits();
         if (getSystemService(PowerManager.class).getCurrentThermalStatus()
                 >= PowerManager.THERMAL_STATUS_SEVERE || limits[0] < 1536) {
             message("Phone resources", "Free up memory or let the phone cool down before launching.");
             return;
         }
-        String requirement = sample
-                ? "\n\nThe first download is 2.34 GB and requires 2.88 GB of free space. An existing sample is reused."
-                : "\n\nImport a BIOS x86-64 ISO or QCOW2 into this slot before launching.";
-        new AlertDialog.Builder(this).setTitle(sample ? "Launch Bliss OS" : "Launch Android slot " + slot)
-                .setMessage(limits[0] + " MiB · " + limits[1] + " vCPU" + requirement
-                        + "\n\nPaste the command in Termux. When it says VM started, return to Session "
-                        + "and tap Open guest display. Keep the terminal session open.")
-                .setPositiveButton("Copy and open Termux", (d, w) -> {
-                    String password = state.getString("manualPassword", "");
-                    if (!password.matches("[a-f0-9]{8}")) {
-                        password = String.format(Locale.ROOT, "%08x", new SecureRandom().nextInt());
-                        state.edit().putString("manualPassword", password).apply();
-                    }
-                    String command = setupCommand() + (sample ? " && " + CLI + "sample" : "")
-                            + " && " + CLI + "start " + slot + " " + limits[0] + " " + limits[1]
-                            + " " + password + " --watch" + (sample ? " --sample" : "");
-                    state.edit().putString("lastImage", sample ? "Bliss OS 16.9.7"
-                            : "Android slot " + slot).apply();
-                    showSession();
-                    copyAndOpen(command, true);
-                }).setNegativeButton("Cancel", null).show();
+        runWork("Starting virtual machine…", () -> vm.start(limits[0], limits[1]), this::openDisplay);
     }
 
-    private String setupCommand() {
-        var command = new StringBuilder("(command -v python >/dev/null && "
-                + "command -v qemu-system-x86_64 >/dev/null && command -v timeout >/dev/null && "
-                + "command -v curl >/dev/null || pkg install -y python qemu-system-x86-64-headless coreutils curl)")
-                .append(" && mkdir -p \"").append(RUNTIME).append("\"");
-        for (String file : new String[]{"nnwreplace.py", "bliss-live.json", "bliss-live.cfg"}) {
-            String path = "\"" + RUNTIME + "/" + file;
-            command.append(" && ([ -s ").append(path).append("\" ] || (curl -fLsS --retry 2 --proto '=https' --proto-redir '=https' ")
-                    .append(RAW).append(file).append(" -o ").append(path).append(".tmp\"")
-                    .append(" && mv ").append(path).append(".tmp\" ").append(path).append("\"))");
-        }
-        return command.toString();
+    private interface Work {
+        void run() throws Exception;
     }
 
-    private String helperCommand(String action) {
-        StringBuilder script = new StringBuilder();
-        for (String version : new String[]{RELEASE, "v0.6.0", "v0.5.2", "v0.5.1", "v0.5.0"}) {
-            String path = "\"$HOME/.nnwreplace/" + version + "/nnwreplace.py\"";
-            script.append(script.length() == 0 ? "if" : "elif")
-                    .append(" [ -f ").append(path).append(" ]; then python ").append(path).append(" ")
-                    .append(action);
-            if ("diagnostics".equals(action) && !"v0.5.0".equals(version)) script.append(" --probe");
-            script.append("; ");
-        }
-        return script.append("else printf 'Run a launch command first.\\n'; fi").toString();
+    private void runWork(String title, Work work, Runnable success) {
+        if (busy) return;
+        busy = true;
+        var progress = new AlertDialog.Builder(this).setMessage(title).setCancelable(false).show();
+        new Thread(() -> {
+            String failure = null;
+            try {
+                work.run();
+            } catch (Exception error) {
+                failure = error.getMessage() == null ? "The operation failed." : error.getMessage();
+            }
+            String detail = failure;
+            runOnUiThread(() -> {
+                busy = false;
+                if (isDestroyed() || isFinishing()) {
+                    vm.stop();
+                    return;
+                }
+                progress.dismiss();
+                if (detail == null) success.run();
+                else message(title, detail);
+            });
+        }, "vm-operation").start();
     }
 
     private void showStop() {
-        new AlertDialog.Builder(this).setTitle("Stop VM in Termux")
-                .setMessage("Press Ctrl+C in the terminal session running QEMU, or paste the stop command in a new session.")
-                .setNeutralButton("Open Termux", (d, w) -> openTermux())
-                .setPositiveButton("Copy stop command", (d, w) -> copyAndOpen(helperCommand("stop")))
-                .setNegativeButton("Close", null).show();
+        runWork("Stopping virtual machine…", vm::stopAndWait, this::showSession);
     }
 
     private void showDiagnostics() {
         String error = displayError.isEmpty() ? "" : displayError + "\n\n";
-        new AlertDialog.Builder(this).setTitle("Boot diagnostics")
-                .setMessage(error + "Paste the copied command in a new Termux session while the VM is running. "
-                        + "It reports QEMU's state, the local VNC greeting, and recent host and guest serial output, when available. "
-                        + "A VNC greeting only confirms that the display server responded.")
-                .setPositiveButton("Copy diagnostics command", (d, w) -> copyAndOpen(helperCommand("diagnostics")))
-                .setNegativeButton("Close", null).show();
+        message("Boot diagnostics", error + vm.diagnostics());
     }
 
     private void openDisplay() {
-        String password = state.getString("manualPassword", "");
-        if (password.isEmpty()) return;
+        if (!vm.isRunning()) {
+            message("Virtual machine stopped", vm.diagnostics());
+            return;
+        }
         closeDisplay();
         screen("Guest display", true, false);
         displayError = "";
-        displayStatus = text(body, "Connecting to Termux display…", 16, BLUE, true);
+        displayStatus = text(body, "Connecting to guest display…", 16, BLUE, true);
         gap(body, 8);
         displayOpenedAt = android.os.SystemClock.elapsedRealtime();
         ConsoleExit.begin(state);
-        console = new VmConsole(this, password, () -> {
+        console = new VmConsole(this, vm.socketPath(), () -> {
             ConsoleExit.firstFrame(state);
             displayStatus.setText("Display connected");
             displayHint.setText("Guest boot status is unknown. Wait for the Android home screen.");
@@ -373,7 +337,7 @@ public final class MainActivity extends Activity {
         button(actions, "Boot diagnostics", false, this::showDiagnostics);
         retry = button(actions, "Retry display", true, this::openDisplay);
         retry.setVisibility(android.view.View.GONE);
-        displayHint = text(body, "Keep the Termux session open while QEMU runs.", 13, MUTED, false);
+        displayHint = text(body, "Waiting for the first guest frame.", 13, MUTED, false);
         var active = console;
         active.postDelayed(() -> {
             if (console == active && displayStatus.getText().toString().equals("Display connected")) {
@@ -428,33 +392,6 @@ public final class MainActivity extends Activity {
         int vcpus = Runtime.getRuntime().availableProcessors() * percent / 100;
         return new int[]{info.lowMemory ? 0 : (int) Math.max(0, ram / 128 * 128),
                 Math.min(6, Math.max(1, vcpus))};
-    }
-
-    private void copyAndOpen(String command) {
-        copyAndOpen(command, false);
-    }
-
-    private void copyAndOpen(String command, boolean containsPassword) {
-        var clip = ClipData.newPlainText("NNWReplace", command);
-        if (containsPassword) {
-            var extras = new PersistableBundle();
-            extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
-            clip.getDescription().setExtras(extras);
-        }
-        getSystemService(ClipboardManager.class).setPrimaryClip(clip);
-        openTermux();
-    }
-
-    private void openTermux() {
-        Intent terminal = getPackageManager().getLaunchIntentForPackage(TERMUX);
-        if (terminal != null) {
-            startActivity(terminal);
-            return;
-        }
-        new AlertDialog.Builder(this).setTitle("Install Termux")
-                .setMessage("Install and open Termux once to initialize its terminal.")
-                .setPositiveButton("Get Termux", (d, w) -> openLink(TERMUX_DOWNLOAD))
-                .setNegativeButton("Close", null).show();
     }
 
     private void openLink(String url) {

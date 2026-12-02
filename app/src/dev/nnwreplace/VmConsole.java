@@ -1,6 +1,8 @@
 package dev.nnwreplace;
 
 import android.content.Context;
+import android.net.LocalSocket;
+import android.net.LocalSocketAddress;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -14,12 +16,9 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.EOFException;
-import java.net.InetSocketAddress;
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
-import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.security.GeneralSecurityException;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
@@ -28,12 +27,9 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
-import javax.crypto.Cipher;
-import javax.crypto.spec.SecretKeySpec;
 
 final class VmConsole extends View {
     private static final byte[] RFB_VERSION = "RFB 003.008\n".getBytes(StandardCharsets.US_ASCII);
-    private static final int PORT = 15991;
     private static final int RAW = 0;
     private static final int DESKTOP_SIZE = -223;
     private static final int ROW_BATCH = 16;
@@ -41,7 +37,7 @@ final class VmConsole extends View {
     private static final int INPUT_QUEUE_CAPACITY = 512;
     private static final int INPUT_MOVE_LIMIT = INPUT_QUEUE_CAPACITY / 2;
 
-    private final String password;
+    private final String socketPath;
     private final Runnable onFrame;
     private final Consumer<String> onStage;
     private final Consumer<String> onFailure;
@@ -55,7 +51,7 @@ final class VmConsole extends View {
     private final Map<Integer, Integer> pressed = new HashMap<>();
 
     private volatile boolean closed;
-    private volatile Socket socket;
+    private volatile LocalSocket socket;
     private volatile DataOutputStream output;
     private Bitmap bitmap;
     private int width, height;
@@ -65,10 +61,10 @@ final class VmConsole extends View {
     private byte[] pixels = new byte[0];
     private int[] colors = new int[0];
 
-    VmConsole(Context context, String password, Runnable onFrame, Consumer<String> onStage,
+    VmConsole(Context context, String socketPath, Runnable onFrame, Consumer<String> onStage,
               Consumer<String> onFailure) {
         super(context);
-        this.password = password;
+        this.socketPath = socketPath;
         this.onFrame = onFrame;
         this.onStage = onStage;
         this.onFailure = onFailure;
@@ -90,7 +86,7 @@ final class VmConsole extends View {
     }
 
     private void disconnect() {
-        Socket current = socket;
+        LocalSocket current = socket;
         if (current != null) {
             try {
                 current.close();
@@ -110,13 +106,12 @@ final class VmConsole extends View {
         for (int attempt = 1; attempt <= 2 && !closed; attempt++) {
             String phase = "The local display port";
             boolean retryable = false;
-            try (Socket connection = new Socket()) {
+            try (LocalSocket connection = new LocalSocket()) {
                 socket = connection;
                 if (closed) return;
                 stage(attempt == 1 ? "Connecting to the local display…"
                         : "Trying the local display again…");
-                connection.connect(new InetSocketAddress("127.0.0.1", PORT), 3000);
-                connection.setTcpNoDelay(true);
+                connection.connect(new LocalSocketAddress(socketPath, LocalSocketAddress.Namespace.FILESYSTEM));
                 connection.setSoTimeout(15000);
                 var input = new DataInputStream(new BufferedInputStream(connection.getInputStream()));
                 var wire = new DataOutputStream(connection.getOutputStream());
@@ -141,9 +136,11 @@ final class VmConsole extends View {
                     }
                 }
                 return;
-            } catch (IOException | GeneralSecurityException | RuntimeException error) {
+            } catch (IOException | RuntimeException error) {
                 retryable = !frameReceived && (error instanceof ConnectException
-                        || error instanceof SocketTimeoutException || error instanceof EOFException);
+                        || error instanceof SocketTimeoutException || error instanceof EOFException
+                        || (error.getMessage() != null && (error.getMessage().contains("ENOENT")
+                        || error.getMessage().contains("No such file or directory"))));
                 if (error instanceof ConnectException) {
                     reason = "QEMU's local display port refused the connection.";
                 } else if (error instanceof SocketTimeoutException) {
@@ -186,23 +183,13 @@ final class VmConsole extends View {
     }
 
     private void handshake(DataInputStream input, DataOutputStream wire)
-            throws IOException, GeneralSecurityException {
+            throws IOException {
         int types = input.readUnsignedByte();
-        boolean authenticated = false;
-        for (int i = 0; i < types; i++) authenticated |= input.readUnsignedByte() == 2;
-        if (!authenticated) throw new IOException("VNC password authentication required");
-
-        wire.writeByte(2);
-        byte[] challenge = new byte[16];
-        input.readFully(challenge);
-        byte[] key = password.getBytes(StandardCharsets.US_ASCII);
-        for (int i = 0; i < key.length; i++) {
-            key[i] = (byte) (Integer.reverse(key[i] & 0xff) >>> 24);
-        }
-        Cipher des = Cipher.getInstance("DES/ECB/NoPadding");
-        des.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "DES"));
-        wire.write(des.doFinal(challenge));
-        if (input.readInt() != 0) throw new IOException("VNC authentication failed");
+        boolean local = false;
+        for (int i = 0; i < types; i++) local |= input.readUnsignedByte() == 1;
+        if (!local) throw new IOException("Unsupported private display handshake");
+        wire.writeByte(1);
+        if (input.readInt() != 0) throw new IOException("Private display handshake failed");
 
         wire.writeByte(1);
         resize(input.readUnsignedShort(), input.readUnsignedShort());
