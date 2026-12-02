@@ -24,6 +24,7 @@ SLOTS = range(13, 18)
 VNC_PORT = 15991
 TTL = "2h"
 SAMPLE_IMAGE = "bliss-16.9.7.iso"
+LEGACY_PROFILE_SHA256 = "00f1de7eb8b5595c1a8a274c201857e2d978e31a05a195f2c7791d15691e6615"
 
 
 @contextmanager
@@ -226,7 +227,9 @@ def cached_sample(manifest, profile):
         return None
     with legacy.open("rb") as image:
         image.seek(manifest["configOffset"])
-        if image.read(manifest["configSize"]) == profile.ljust(manifest["configSize"], b"\n"):
+        installed_profile = image.read(manifest["configSize"])
+        if (installed_profile == profile.ljust(manifest["configSize"], b"\n")
+                or hashlib.sha256(installed_profile).hexdigest() == LEGACY_PROFILE_SHA256):
             return legacy
     return None
 
@@ -284,6 +287,15 @@ def report_state():
                       "running": vm_running()}))
 
 
+def log_tail(path, limit):
+    try:
+        with path.open("rb") as log:
+            log.seek(max(0, log.seek(0, os.SEEK_END) - limit))
+            return log.read().decode(errors="replace").strip()
+    except OSError:
+        return ""
+
+
 def report_diagnostics(probe=False):
     try:
         with Qmp() as qmp:
@@ -293,13 +305,9 @@ def report_diagnostics(probe=False):
     except (OSError, EOFError, RuntimeError):
         vm, vnc = "unavailable", "unavailable"
 
-    try:
-        with (ROOT / "qemu.log").open("rb") as log:
-            log.seek(max(0, log.seek(0, os.SEEK_END) - 3072))
-            tail = log.read().decode(errors="replace").strip()
-    except OSError:
-        tail = ""
-    report = {"vm": vm, "display": vnc, "log": tail}
+    host_log = ROOT / "qemu.log"
+    report = {"vm": vm, "display": vnc, "log": log_tail(host_log, 3072),
+              "guest_serial": log_tail(ROOT / "guest-serial.log", 6144)}
     if probe:
         try:
             with socket.create_connection(("127.0.0.1", VNC_PORT), timeout=3) as connection:
@@ -339,7 +347,8 @@ def start(args):
                "-machine", "pc,accel=tcg", "-cpu", "max", "-smp", str(args.cpus),
                "-m", str(args.ram), "-vga", "std", "-display", "none",
                "-device", "qemu-xhci", "-device", "usb-tablet", "-nic", "none",
-               "-monitor", "none", "-serial", "none", "-parallel", "none", "-no-reboot",
+               "-monitor", "none", "-serial", f"file:{ROOT / 'guest-serial.log'}",
+               "-parallel", "none", "-no-reboot",
                "-qmp", f"unix:{CONTROL},server=on,wait=off",
                "-S", "-vnc", f"127.0.0.1:{VNC_PORT - 5900},password=on", *media]
     log = ROOT / "qemu.log"

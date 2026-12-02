@@ -25,7 +25,7 @@ The 35%, 50%, 70% and 80% profiles determine the maximum guest resource allocati
 
 The display requests 16-bit RGB565 frames to reduce traffic between QEMU and the app. On ARM phones, QEMU translates the x86-64 guest in software, so animation speed and boot time still depend on the device. Physical Xiaomi devices need individual testing.
 
-Use **Boot diagnostics** to copy a command into a new Termux session while the guest is running. It prints QEMU status, the VNC greeting, and the recent QEMU log. A VNC response indicates that the display server is reachable. QEMU stops on a guest reboot or after two hours. After an unexpected app exit, **Previous app exit report** shows Android's recorded exit reason when available.
+Use **Boot diagnostics** to copy a command into a new Termux session while the guest is running. It prints QEMU status, the VNC greeting, and the recent host and guest serial output. Fresh Bliss OS samples send kernel messages to the serial port. An older cached sample may leave the serial output empty. VGA messages remain available in the guest display. A VNC response indicates that the display server is reachable. QEMU stops on a guest reboot or after two hours. After an unexpected app exit, **Previous app exit report** shows Android's recorded exit reason when available.
 
 ## Build
 
